@@ -1269,6 +1269,7 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
               <option value="perdidos">Perdidos</option>
               <option value="fechados">Fechados (para anular um engano)</option>
               <option value="todos">Tudo o que saiu da mesa</option>
+              <option value="reatribuidos">Entregues a outro assistente esta semana</option>
             </select>
           </div>
           <div style="align-self:flex-end">
@@ -4838,9 +4839,15 @@ function rcppLerLinhas(contentorId, prefixo) {
 }
 
 // ── Acções da mesa ─────────────────────────────────────────────────────────
+// Recarrega o ecrã de onde a acção partiu.
+// 2026-11-30: recarregava sempre a mesa do assistente. Desde que a
+// coordenação passou a poder adiar e dar como perdido a partir da lista
+// dela, isso recarregava o ecrã errado — a acção acontecia, a lista
+// ficava na mesma, e parecia que não tinha acontecido nada.
 async function rcppDepois(r) {
   if (!r.ok) { alert(r.erro || 'Erro.'); return; }
   RCPP.detalhes = {}; RCPP.fichas = {};
+  if (RCPP.aba === 'coordenacao') { RCPP.coord = null; await rcppCarregarCoordenacao(); return; }
   await rcppCarregarMesa();
 }
 
@@ -5803,6 +5810,11 @@ async function rcppFecharWinback(id) {
   await rcppCarregarWinbacks();
 }
 
+function rcppCoordTipo(v) {
+  const sel = document.getElementById('rcpp-coord-tipo');
+  if (sel) { sel.value = v; RCPP.coord = null; rcppCarregarCoordenacao(); }
+}
+
 async function rcppCarregarCoordenacao() {
   const lista = document.getElementById('rcpp-coord-lista');
   lista.innerHTML = '<span class="spinner"></span>A carregar…';
@@ -5835,11 +5847,24 @@ async function rcppCarregarCoordenacao() {
     item('Em lista', r.total) + item('Entregues', r.entregues) +
     item('Perdidos', r.perdidos, r.perdidos ? 'urg' : '') + item('Fechados', r.fechados, r.fechados ? 'ok' : '') +
     item('Acabam esta semana', r.esta_semana, r.esta_semana ? 'urg' : '') +
-    item('Já terminaram', r.expirados, r.expirados ? 'urg' : '');
+    item('Já terminaram', r.expirados, r.expirados ? 'urg' : '') +
+    (r.em_descanso ? item(`Entregues (${r.descanso_dias}d)`, r.em_descanso) : '');
 
-  if (!r.projetos.length) { lista.innerHTML = '<div class="rcpp-vazio">Nada neste filtro.</div>'; return; }
+  // Os entregues a outro assistente nos últimos dias saem da lista, mas
+  // dizem-se: sumir de vez seria trocar uma chatice por uma dúvida.
+  const tipoSel = document.getElementById('rcpp-coord-tipo').value;
+  const avisoDescanso = (r.em_descanso && tipoSel !== 'reatribuidos')
+    ? `<div class="rcpp-nota" style="margin-bottom:.5rem">${r.em_descanso} projeto(s) entregues a outro
+        assistente nos últimos ${r.descanso_dias} dias estão fora desta lista, para lhe dar tempo de
+        pegar neles. <a href="#" onclick="rcppCoordTipo('reatribuidos');return false">Ver quais</a>.</div>`
+    : '';
 
-  lista.innerHTML = r.projetos.map(p => {
+  if (!r.projetos.length) {
+    lista.innerHTML = avisoDescanso + '<div class="rcpp-vazio">Nada neste filtro.</div>';
+    return;
+  }
+
+  lista.innerHTML = avisoDescanso + r.projetos.map(p => {
     const num = p.contacto || p.contacto_servico || '';
     const perdido = p.estagio === 'perdido', fechado = p.estagio === 'fechado';
     const urg = p.dias !== null && p.dias <= 7;
@@ -5863,6 +5888,16 @@ async function rcppCarregarCoordenacao() {
             ${p.cliente_nif ? `<button class="rcpp-b" onclick="rcppIrParaCliente('${rcppEsc(p.cliente_nif)}')">Ficha</button>` : ''}
             <button class="rcpp-b" onclick="rcppAbrirReatribuir('${rcppEsc(p.cliente_nif)}','${rcppEsc(p.cliente_nome)}')">Reatribuir</button>
             ${perdido || fechado ? `<button class="rcpp-b perda" onclick="rcppAnular('${rcppEsc(p.id)}','${rcppEsc(p.cliente_nome)}')">Anular ${fechado ? 'o fecho' : 'a perda'}</button>` : ''}
+            <!-- 2026-11-30: a coordenação passa a poder o mesmo que o
+                 assistente, menos a renegociação. Ao falar com o cliente
+                 descobre coisas — que já desactivou, que renovou noutro
+                 lado, que só volta em Janeiro — e tinha de pedir a outra
+                 pessoa para as registar. Fechar o negócio continua a ser de
+                 quem o faz. -->
+            ${perdido || fechado ? '' : `
+              <button class="rcpp-b" onclick="rcppDetalhe('${rcppEsc(p.id)}')">Detalhe</button>
+              <button class="rcpp-b" onclick="rcppPainel('${rcppEsc(p.id)}','adiar')">Adiar</button>
+              <button class="rcpp-b perda" onclick="rcppPainel('${rcppEsc(p.id)}','perda')">Perdido</button>`}
             <!-- Comissão da Vodafone: MASTER e mais ninguém, nem a coordenação.
                  O servidor recusa na mesma a quem não é master; esconder o botão
                  é para ninguém ficar a saber que existe uma estimativa para ver. -->
@@ -5872,6 +5907,10 @@ async function rcppCarregarCoordenacao() {
       </div>
       <div class="rcpp-painel" id="rcpp-reat-${rcppEsc(p.cliente_nif)}"></div>
       <div class="rcpp-painel" id="rcpp-est-${rcppEsc(p.id)}"></div>
+      <!-- os painéis de adiar/perda/detalhe usam estes ids, os mesmos da
+           mesa do assistente: a mesma função desenha os dois ecrãs. -->
+      <div class="rcpp-painel" id="rcpp-f-${rcppEsc(p.id)}"></div>
+      <div class="rcpp-painel" id="rcpp-d-${rcppEsc(p.id)}"></div>
     </div>`;
   }).join('');
 }
