@@ -4867,13 +4867,19 @@ function rcppFormFicha(c, leitura) {
   const ro = leitura ? ' readonly' : '';
 
   // As observações ficam tapadas, mesmo para o dono. O risco não é o colega
-  // ver — é o cliente ler o ecrã por cima do balcão. Uma nota como "só
-  // fecha se lhe baixarem 10€" é exactamente o que não pode ser lido por
-  // quem está do outro lado.
+  // ver — é o cliente ler o ecrã por cima do balcão: uma nota sobre margem
+  // de negociação é exactamente o que não pode ser lido por quem está do
+  // outro lado.
+  //
+  // O placeholder NUNCA pode parecer uma observação. Teve aqui, durante
+  // uma hora, um exemplo de nota a sério; num cliente sem observações
+  // lia-se em cinzento como se fosse uma nota daquele cliente, e quem a
+  // lesse agia em cima de uma coisa que ninguém escreveu. É um rótulo, e
+  // tem de se ler como rótulo.
   const notasId = 'rcf-cf-notas';
   const notasCampo = leitura
     ? `<div class="form-input" style="background:#fafafa;min-height:2.1rem">${rcppEsc(c.notas) || '<span class="rcpp-nota">sem observações</span>'}</div>`
-    : `<input class="form-input" id="rcf-notas" value="${rcppEsc(c.notas)}" placeholder="Só fecha se lhe baixarem 10€…">`;
+    : `<input class="form-input" id="rcf-notas" value="${rcppEsc(c.notas)}" placeholder="Observação restrita e confidencial Redemóvel">`;
 
   return `<div class="rcpp-grid" style="grid-template-columns:2fr 1fr 1fr">
       <div><span class="rcpp-cr">Nome *</span><input class="form-input" id="rcf-nome" value="${rcppEsc(c.nome)}"${ro}></div>
