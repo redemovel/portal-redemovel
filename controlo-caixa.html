@@ -5195,6 +5195,96 @@ const RCPP_NATUREZA_NOME = {
   fixo: 'Fixo', outro: 'Outro',
 };
 
+// Corrigir o assistente de um contrato já gravado (2026-11-30).
+//
+// Não é reatribuir. Reatribuir passa trabalho de uma pessoa para outra e
+// deixa a história como estava, porque a história está certa. Isto é dizer
+// que a história ficou mal escrita: o negócio sempre foi de quem o fez, e
+// o registo é que dizia outra coisa. Por isso fica rasto.
+async function rcppCorrigirQuem(id) {
+  const caixa = document.getElementById('rcpp-corrigir');
+  if (!caixa) return;
+  if (caixa.innerHTML) { caixa.innerHTML = ''; return; }
+
+  const r = RCPP.fichas[RCPP.clienteAberto];
+  const l = (r && r.contratos || []).find(x => String(x.id) === String(id));
+  if (!l) return;
+  // As outras linhas do mesmo documento: três cartões vendidos no mesmo
+  // negócio erram todos juntos, e corrigir um a um era convidar a deixar
+  // dois para trás.
+  const irmas = (r.contratos || []).filter(x => x.doc && x.doc === l.doc);
+
+  caixa.innerHTML = '<span class="spinner"></span>A carregar…';
+  if (!RCPP.assistentes) {
+    const a = await chamarApi({ acao: 'assistentesRcpp' });
+    if (!a.ok) { caixa.innerHTML = `<div class="alerta alerta-erro">${rcppEsc(a.erro || 'Erro.')}</div>`; return; }
+    RCPP.assistentes = a.assistentes;
+  }
+  // Quem já saiu entra na lista: um negócio feito há dois anos por quem
+  // entretanto se foi embora continua a ter sido dele.
+  const ops = RCPP.assistentes.map(a =>
+    `<option value="${rcppEsc(a.username)}"${a.username === l.username ? ' selected' : ''}>` +
+    `${rcppEsc(a.username)}${a.ativo === false ? ' (saiu)' : ''}</option>`).join('');
+
+  caixa.innerHTML = `<div class="rcpp-ro" style="margin-top:.6rem">
+      <div>Este negócio está em nome de <b>${rcppEsc(l.username || '—')}</b>.
+        Corrigir é dizer que ficou mal registado — não é passar trabalho a outro.</div>
+      <div class="rcpp-acc" style="margin-top:.5rem">
+        <select class="form-input" style="max-width:220px" id="rcpp-corr-quem">${ops}</select>
+        ${irmas.length > 1 ? `<label class="rcpp-nota" style="display:flex;align-items:center;gap:.3rem">
+          <input type="checkbox" id="rcpp-corr-todas" checked>
+          as ${irmas.length} linhas deste documento</label>` : ''}
+        <button class="rcpp-b forte" onclick="rcppCorrigirVer('${rcppEsc(id)}')">Ver o que faz</button>
+      </div>
+      <div class="rcpp-nota" style="margin-top:.3rem">Fica registado quem corrigiu e de que nome veio.</div>
+      <div id="rcpp-corr-res" style="margin-top:.5rem"></div>
+    </div>`;
+}
+
+function rcppCorrigirIds(id) {
+  const r = RCPP.fichas[RCPP.clienteAberto];
+  const l = (r && r.contratos || []).find(x => String(x.id) === String(id));
+  const todas = document.getElementById('rcpp-corr-todas');
+  if (todas && todas.checked && l && l.doc) {
+    return (r.contratos || []).filter(x => x.doc === l.doc).map(x => x.id);
+  }
+  return [String(id)];
+}
+
+async function rcppCorrigirVer(id) {
+  const res = document.getElementById('rcpp-corr-res');
+  res.innerHTML = '<span class="spinner"></span>A ver…';
+  const quem = document.getElementById('rcpp-corr-quem').value;
+  const ids = rcppCorrigirIds(id);
+  const r = await chamarApi({ acao: 'corrigirAssistenteRcpp', ids, feitoPor: quem });
+  if (!r.ok) { res.innerHTML = `<div class="alerta alerta-erro">${rcppEsc(r.erro || 'Erro.')}</div>`; return; }
+  const porMudar = r.contratos.filter(c => c.de !== r.para);
+  if (!porMudar.length) {
+    res.innerHTML = '<div class="rcpp-nota">Já está tudo em nome dele. Nada a corrigir.</div>';
+    return;
+  }
+  res.innerHTML = porMudar.map(c =>
+    `<div class="rcpp-hl">${rcppEsc(c.produto)} <span class="rcpp-nota">${rcppEsc(c.servico)}</span>
+      — de <b>${rcppEsc(c.de)}</b> para <b>${rcppEsc(r.para)}</b></div>`).join('') +
+    `<div class="rcpp-acc" style="margin-top:.5rem">
+      <button class="rcpp-b forte" onclick="rcppCorrigirAplicar('${rcppEsc(id)}')">Confirmar ${porMudar.length} correcção(ões)</button>
+    </div>`;
+}
+
+async function rcppCorrigirAplicar(id) {
+  const quem = document.getElementById('rcpp-corr-quem').value;
+  const ids = rcppCorrigirIds(id);
+  if (!confirm('Passar ' + ids.length + ' contrato(s) para ' + quem + '?\n\nIsto mexe em atribuição de comissão e fica registado.')) return;
+  const res = document.getElementById('rcpp-corr-res');
+  res.innerHTML = '<span class="spinner"></span>A corrigir…';
+  const r = await chamarApi({ acao: 'corrigirAssistenteRcpp', ids, feitoPor: quem, aplicar: true });
+  if (!r.ok) { res.innerHTML = `<div class="alerta alerta-erro">${rcppEsc(r.erro || 'Erro.')}</div>`; return; }
+  RCPP.fichas = {}; RCPP.assistentes = null;
+  await rcppAbrirCliente(RCPP.clienteAberto);
+  alert(r.corrigidos + ' contrato(s) corrigido(s)' +
+    (r.ficha ? '.\n\nA ficha passou a dizer ' + r.ficha + '.' : '.'));
+}
+
 function rcppVerNegocio(id) {
   const caixa = document.getElementById('rcpp-negocio');
   if (!caixa) return;
@@ -5235,8 +5325,10 @@ function rcppVerNegocio(id) {
         serviço. É identificada por NIF + família, o que é menos seguro: pode não detectar que foi
         substituída por outra.</div>` : ''}
       <div class="rcpp-acc" style="margin-top:.6rem">
+        ${rcppGestao() ? `<button class="rcpp-b" onclick="rcppCorrigirQuem('${rcppEsc(id)}')">Corrigir o assistente…</button>` : ''}
         <button class="rcpp-b" onclick="rcppVerNegocio('${rcppEsc(id)}')">Fechar</button>
       </div>
+      <div id="rcpp-corrigir"></div>
     </div>`;
   caixa.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
