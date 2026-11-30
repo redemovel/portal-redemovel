@@ -1131,6 +1131,10 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
           </div>
         </div>
         <div class="rcpp-kpis" id="rcpp-coord-resumo" style="margin-top:1rem"></div>
+        <div class="rcpp-lote" id="rcpp-lote" style="margin-top:1rem">
+          <button class="rcpp-b" onclick="rcppLoteAbrir()" id="rcpp-lote-btn">Entregar uma carteira inteira…</button>
+          <div id="rcpp-lote-corpo"></div>
+        </div>
         <div id="rcpp-coord-lista" style="margin-top:1rem"></div>
       </div>
     </div>
@@ -4844,10 +4848,12 @@ function rcppRenderCliente() {
       </div>
       <div class="rcpp-dir">
         <button class="rcpp-b" onclick="rcppVoltarResultados()">← Resultados</button>
+        ${rcppEhGestao() ? `<button class="rcpp-b" onclick="rcppReatribuirDaFicha('${rcppEsc(c.nif)}','${rcppEsc(c.nome)}')">Reatribuir</button>` : ''}
         <button class="rcpp-b forte" onclick="rcppRegistarPara('${rcppEsc(c.nif)}')">+ Registar venda</button>
       </div>
     </div>
     <div class="rcpp-tabs">${tabs}</div>
+    <div id="rcpp-reat-ficha"></div>
     ${leitura ? `<div class="rcpp-ro">Ficha de <b>${rcppEsc(c.username || 'outro assistente')}</b> — está em leitura.
       Podes consultar e registar uma venda; alterar a ficha é de quem tem o cliente na carteira.</div>` : ''}
     <div id="rcpp-cliente-corpo">${corpo}</div>`;
@@ -5235,6 +5241,104 @@ async function rcppRegistarVenda(botao) {
 
 // ═══ Coordenação ═══════════════════════════════════════════════════════════
 
+// ── Entregar uma carteira inteira (2026-11-30) ───────────────────────────
+// O caso: alguém sai da empresa e há que passar tudo o que era seu. Um a
+// um não é trabalho, é castigo.
+//
+// Simula sempre primeiro. Um lote que mexe em centenas de fichas tem de
+// poder ser visto antes de acontecer, e confirmar tem de ser um segundo
+// gesto, nunca o primeiro.
+async function rcppLoteAbrir() {
+  const el = document.getElementById('rcpp-lote-corpo');
+  if (el.innerHTML) { el.innerHTML = ''; return; }
+  el.innerHTML = '<span class="spinner"></span>A carregar…';
+  if (!RCPP.assistentes) {
+    const a = await chamarApi({ acao: 'assistentesRcpp' });
+    if (!a.ok) { el.innerHTML = `<div class="alerta alerta-erro">${rcppEsc(a.erro || 'Erro.')}</div>`; return; }
+    RCPP.assistentes = a.assistentes;
+  }
+  // Na origem cabem TODOS, inclusive quem já saiu — é precisamente esse o
+  // caso de uso. No destino, só quem está cá; disso trata o servidor.
+  const ops = (extra) => RCPP.assistentes.map(a =>
+    `<option value="${rcppEsc(a.username)}">${rcppEsc(a.username)} (${a.n})</option>`).join('');
+  el.innerHTML = `<div class="rcpp-ro" style="background:#f4f7ff;border-color:#c9d8ff;color:#24407a">
+      <div class="rcpp-acc" style="margin-top:0;flex-wrap:wrap">
+        <span>De</span>
+        <select class="form-input" style="max-width:200px" id="rcpp-lote-de" onchange="rcppLoteInvalidar()"><option value="">—</option>${ops()}</select>
+        <span>para</span>
+        <select class="form-input" style="max-width:200px" id="rcpp-lote-para" onchange="rcppLoteInvalidar()">${ops()}</select>
+        <span>loja</span>
+        <select class="form-input" style="max-width:120px" id="rcpp-lote-loja" onchange="rcppLoteInvalidar()"><option value="">Todas</option>
+          <option>L8A</option><option>LOV</option><option>LOA</option><option>LLI</option><option>LAR</option></select>
+        <button class="rcpp-b" onclick="rcppLoteSimular()">Ver o que faz</button>
+      </div>
+      <div style="margin-top:.5rem">
+        <span class="rcpp-nota">ou uma lista de NIF, um por linha ou separados por vírgula:</span>
+        <textarea class="form-input" id="rcpp-lote-nifs" rows="2" oninput="rcppLoteInvalidar()" style="margin-top:.25rem"
+          placeholder="123456789, 987654321"></textarea>
+      </div>
+      <div id="rcpp-lote-res" style="margin-top:.6rem"></div>
+    </div>`;
+}
+
+// Mexer no formulário apaga a simulação anterior.
+// Sem isto, mudar a origem ou escrever NIF depois de simular deixava o
+// botão Confirmar com a contagem antiga e aplicava os valores novos —
+// é assim que alguém move 400 clientes a pensar que move 3.
+function rcppLoteInvalidar() {
+  const r = document.getElementById('rcpp-lote-res');
+  if (r) r.innerHTML = '<span class="rcpp-nota">Carrega em “Ver o que faz” para rever antes de confirmar.</span>';
+}
+
+function rcppLotePedido(aplicar) {
+  const de = document.getElementById('rcpp-lote-de').value;
+  const nifs = String(document.getElementById('rcpp-lote-nifs').value || '')
+    .split(/[^0-9]+/).filter(Boolean);
+  const pedido = { acao: 'reatribuirLoteRcpp', novoUsername: document.getElementById('rcpp-lote-para').value };
+  if (nifs.length) pedido.nifs = nifs;
+  else { pedido.deUsername = de; pedido.loja = document.getElementById('rcpp-lote-loja').value; }
+  if (aplicar) pedido.aplicar = true;
+  return pedido;
+}
+
+async function rcppLoteSimular() {
+  const res = document.getElementById('rcpp-lote-res');
+  res.innerHTML = '<span class="spinner"></span>A ver…';
+  const r = await chamarApi(rcppLotePedido(false));
+  if (!r.ok) { res.innerHTML = `<div class="alerta alerta-erro">${rcppEsc(r.erro || 'Erro.')}</div>`; return; }
+  if (!r.clientes) {
+    res.innerHTML = `<div class="rcpp-nota">${rcppEsc(r.aviso || 'Nada a fazer.')}</div>`; return;
+  }
+  const ex = (r.exemplos || []).map(c =>
+    `<div class="rcpp-hl"><span class="rcpp-nota">${rcppEsc(c.nif)}</span> ${rcppEsc(c.nome)}
+      <span class="rcpp-nota">· ${c.projetos} projeto${c.projetos === 1 ? '' : 's'} aberto${c.projetos === 1 ? '' : 's'}</span></div>`).join('');
+  res.innerHTML = `<div><b>${r.clientes}</b> cliente${r.clientes === 1 ? '' : 's'} e
+      <b>${r.projetos}</b> projeto${r.projetos === 1 ? '' : 's'} aberto${r.projetos === 1 ? '' : 's'} passam para
+      <b>${rcppEsc(r.para)}</b>.</div>
+    <div class="rcpp-nota" style="margin-top:.2rem">${r.projetos_fechados_intactos} projeto(s) fechado(s) ficam
+      com quem os fez. Os contratos não mudam de dono.</div>
+    ${(r.nao_encontrados || []).length ? `<div class="rcpp-nota" style="color:#a00;margin-top:.2rem">
+      Sem ficha: ${r.nao_encontrados.map(rcppEsc).join(', ')}</div>` : ''}
+    ${ex ? `<div style="margin-top:.4rem">${ex}</div>` : ''}
+    ${r.clientes > (r.exemplos || []).length ? `<div class="rcpp-nota">… e mais ${r.clientes - r.exemplos.length}.</div>` : ''}
+    <div class="rcpp-acc" style="margin-top:.6rem">
+      <button class="rcpp-b forte" onclick="rcppLoteAplicar(${r.clientes})">Confirmar — passar ${r.clientes} cliente(s)</button>
+    </div>`;
+}
+
+async function rcppLoteAplicar(quantos) {
+  if (!confirm('Passar ' + quantos + ' cliente(s) e os respectivos projetos abertos?\n\nFica registado no histórico de cada projeto.')) return;
+  const res = document.getElementById('rcpp-lote-res');
+  res.innerHTML = '<span class="spinner"></span>A reatribuir…';
+  const r = await chamarApi(rcppLotePedido(true));
+  if (!r.ok) { res.innerHTML = `<div class="alerta alerta-erro">${rcppEsc(r.erro || 'Erro.')}</div>`; return; }
+  res.innerHTML = `<div class="alerta alerta-ok"><b>${r.clientes}</b> cliente(s) e <b>${r.projetos}</b>
+      projeto(s) passaram para <b>${rcppEsc(r.para)}</b>.
+      ${(r.falhas || []).length ? ` <span style="color:#a00">${r.falhas.length} falha(s).</span>` : ''}</div>`;
+  RCPP.assistentes = null; RCPP.fichas = {};
+  await rcppCarregarCoordenacao();
+}
+
 async function rcppCarregarCoordenacao() {
   const lista = document.getElementById('rcpp-coord-lista');
   lista.innerHTML = '<span class="spinner"></span>A carregar…';
@@ -5363,6 +5467,50 @@ async function rcppAnular(id, nome) {
     : `Anulado. Voltou ao estágio "${r.estagio}".`);
   RCPP.fichas = {}; RCPP.detalhes = {};
   rcppCarregarCoordenacao();
+}
+
+function rcppEhGestao() {
+  const r = String((window.SESSAO && SESSAO.role) || '').toLowerCase();
+  return r === 'master' || r === 'coordenador_lojas' || r === 'backoffice';
+}
+
+// Reatribuir a partir da ficha do cliente (2026-11-30).
+// Antes só existia na Coordenação, a partir da lista de projetos. Mas quem
+// anda a arrumar uma carteira anda na ficha do cliente — pedia-se que
+// fechasse tudo e fosse procurar o mesmo cliente noutro sítio.
+async function rcppReatribuirDaFicha(nif, nome) {
+  const el = document.getElementById('rcpp-reat-ficha');
+  if (!el) return;
+  if (el.innerHTML) { el.innerHTML = ''; return; }
+  el.innerHTML = '<span class="spinner"></span>A carregar…';
+  if (!RCPP.assistentes) {
+    const a = await chamarApi({ acao: 'assistentesRcpp' });
+    if (!a.ok) { el.innerHTML = `<div class="alerta alerta-erro">${rcppEsc(a.erro || 'Erro.')}</div>`; return; }
+    RCPP.assistentes = a.assistentes;
+  }
+  const ops = RCPP.assistentes.map(a =>
+    `<option value="${rcppEsc(a.username)}">${rcppEsc(a.username)} (${a.n})</option>`).join('');
+  el.innerHTML = `<div class="rcpp-ro" style="background:#f4f7ff;border-color:#c9d8ff;color:#24407a">
+      Passa <b>${rcppEsc(nome)}</b> para outro assistente. Os projetos abertos seguem;
+      os fechados ficam com quem os fez, e os contratos não mudam de dono.
+      <div class="rcpp-acc" style="margin-top:.5rem">
+        <select class="form-input" style="max-width:240px" id="rcpp-reatf-sel">${ops}</select>
+        <button class="rcpp-b forte" onclick="rcppConfirmarReatribuirFicha('${rcppEsc(nif)}')">Confirmar</button>
+        <button class="rcpp-b" onclick="document.getElementById('rcpp-reat-ficha').innerHTML=''">Cancelar</button>
+      </div>
+    </div>`;
+}
+
+async function rcppConfirmarReatribuirFicha(nif) {
+  const sel = document.getElementById('rcpp-reatf-sel');
+  if (!sel || !sel.value) return;
+  const el = document.getElementById('rcpp-reat-ficha');
+  el.innerHTML = '<span class="spinner"></span>A reatribuir…';
+  const r = await chamarApi({ acao: 'reatribuirRcpp', cliente_nif: nif, novoUsername: sel.value });
+  if (!r.ok) { el.innerHTML = `<div class="alerta alerta-erro">${rcppEsc(r.erro || 'Erro.')}</div>`; return; }
+  RCPP.assistentes = null; RCPP.fichas = {};
+  el.innerHTML = '';
+  await rcppAbrirCliente(nif);
 }
 
 async function rcppAbrirReatribuir(nif, nome) {
