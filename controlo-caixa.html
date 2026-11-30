@@ -5040,7 +5040,7 @@ function rcppRenderCliente() {
       </div>
       <div class="rcpp-dir">
         <button class="rcpp-b" onclick="rcppVoltarResultados()">← Resultados</button>
-        ${rcppEhGestao() ? `<button class="rcpp-b" onclick="rcppReatribuirDaFicha('${rcppEsc(c.nif)}','${rcppEsc(c.nome)}')">Reatribuir</button>` : ''}
+        ${rcppGestao() ? `<button class="rcpp-b" onclick="rcppReatribuirDaFicha('${rcppEsc(c.nif)}','${rcppEsc(c.nome)}')">Reatribuir</button>` : ''}
         <button class="rcpp-b forte" onclick="rcppRegistarPara('${rcppEsc(c.nif)}')">+ Registar venda</button>
       </div>
     </div>
@@ -5729,11 +5729,6 @@ async function rcppAnular(id, nome) {
     : `Anulado. Voltou ao estágio "${r.estagio}".`);
   RCPP.fichas = {}; RCPP.detalhes = {};
   rcppCarregarCoordenacao();
-}
-
-function rcppEhGestao() {
-  const r = String((window.SESSAO && SESSAO.role) || '').toLowerCase();
-  return r === 'master' || r === 'coordenador_lojas' || r === 'backoffice';
 }
 
 // Reatribuir a partir da ficha do cliente (2026-11-30).
