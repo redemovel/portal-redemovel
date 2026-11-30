@@ -432,7 +432,7 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
   background:#fff; border-radius:6px; cursor:pointer; font-family:inherit; color:#555; user-select:none; }
 .rcpp-cf-btn:active { background:#f0a500; color:#fff; border-color:#f0a500; }
 .rcpp-cf-aviso { font-size:.72rem; color:#a06a00; margin-top:.25rem; }
-/* Ficha de outro assistente: em leitura. */
+/* Aviso na ficha: de quem foi o último negócio. Não é uma tranca. */
 .rcpp-ro { background:#fff8e1; border:1px solid #ffe0a3; border-radius:8px; padding:.5rem .7rem;
   font-size:.8rem; color:#7a5800; margin-bottom:.6rem; }
 .rcpp-ro b { font-weight:700; }
@@ -4921,8 +4921,10 @@ function rcppRenderCliente() {
     </div>
     <div class="rcpp-tabs">${tabs}</div>
     <div id="rcpp-reat-ficha"></div>
-    ${leitura ? `<div class="rcpp-ro">Ficha de <b>${rcppEsc(c.username || 'outro assistente')}</b> — está em leitura.
-      Podes consultar e registar uma venda; alterar a ficha é de quem tem o cliente na carteira.</div>` : ''}
+    ${leitura || !c.username || c.username === (SESSAO && SESSAO.username) ? '' :
+      `<div class="rcpp-ro">Último negócio com este cliente: <b>${rcppEsc(c.username)}</b>.
+      Podes corrigir a ficha e registar uma venda — fica o teu nome no histórico.
+      A renegociação dos contratos dele continua a ser de quem os fez.</div>`}
     <div id="rcpp-cliente-corpo">${corpo}</div>`;
 }
 
