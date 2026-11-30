@@ -417,6 +417,25 @@
 input[type=number]::-webkit-outer-spin-button,
 input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 input[type=number] { -moz-appearance: textfield; appearance: textfield; }
+
+/* Observações confidenciais (2026-11-30).
+   O conteúdo só aparece enquanto o botão está premido. O risco não é o
+   colega ver — é o próprio cliente ler o ecrã por cima do balcão enquanto
+   assina. Premir e largar é o gesto certo: vê-se o tempo que se precisa e
+   desaparece sozinho, sem ninguém se lembrar de voltar a esconder. */
+.rcpp-cf { position:relative; }
+.rcpp-cf-txt { filter:blur(5px); user-select:none; pointer-events:none; opacity:.55; transition:filter .08s; }
+.rcpp-cf.on .rcpp-cf-txt { filter:none; opacity:1; user-select:text; pointer-events:auto; }
+.rcpp-cf.editar .rcpp-cf-txt { filter:none; opacity:1; user-select:text; pointer-events:auto; }
+.rcpp-cf.editar { outline:2px solid #f0a500; outline-offset:3px; border-radius:6px; }
+.rcpp-cf-btn { margin-top:.35rem; font-size:.74rem; padding:.2rem .6rem; border:1px solid var(--gray-light);
+  background:#fff; border-radius:6px; cursor:pointer; font-family:inherit; color:#555; user-select:none; }
+.rcpp-cf-btn:active { background:#f0a500; color:#fff; border-color:#f0a500; }
+.rcpp-cf-aviso { font-size:.72rem; color:#a06a00; margin-top:.25rem; }
+/* Ficha de outro assistente: em leitura. */
+.rcpp-ro { background:#fff8e1; border:1px solid #ffe0a3; border-radius:8px; padding:.5rem .7rem;
+  font-size:.8rem; color:#7a5800; margin-bottom:.6rem; }
+.rcpp-ro b { font-weight:700; }
 </style>
 </head>
 <body>
@@ -4747,6 +4766,47 @@ function rcppIrParaCliente(nif) {
   rcppAbrirCliente(nif);
 }
 
+
+// ── Observações confidenciais ────────────────────────────────────────────
+// Envolve conteúdo que não deve estar à vista enquanto o cliente olha para
+// o ecrã. Só se lê enquanto o botão está premido.
+let rcppCfSeq = 0;
+function rcppConfidencial(html, etiqueta) {
+  const id = 'rcf-cf-' + (++rcppCfSeq);
+  return `<div class="rcpp-cf" id="${id}">
+      <div class="rcpp-cf-txt">${html}</div>
+      <button type="button" class="rcpp-cf-btn"
+        onmousedown="rcppCfVer('${id}',true)"
+        onmouseup="rcppCfVer('${id}',false)"
+        onmouseleave="rcppCfVer('${id}',false)"
+        ontouchstart="rcppCfVer('${id}',true);event.preventDefault()"
+        ontouchend="rcppCfVer('${id}',false)"
+        ontouchcancel="rcppCfVer('${id}',false)">${etiqueta || 'Manter premido para ver'}</button>
+    </div>`;
+}
+function rcppCfVer(id, ver) {
+  const el = document.getElementById(id);
+  if (el) el.classList.toggle('on', !!ver);
+}
+// Rede de segurança: largar o rato fora do botão, mudar de separador ou
+// tirar o foco da janela esconde tudo. Sem isto, um arrastar mal feito
+// deixava a observação aberta no ecrã por tempo indeterminado.
+function rcppCfEsconderTudo() {
+  document.querySelectorAll('.rcpp-cf.on').forEach(e => e.classList.remove('on'));
+}
+document.addEventListener('mouseup', rcppCfEsconderTudo);
+document.addEventListener('touchend', rcppCfEsconderTudo);
+window.addEventListener('blur', rcppCfEsconderTudo);
+// Editar: para o dono, revelar de forma deliberada e assumida — fica com
+// contorno cor de laranja enquanto estiver aberto.
+function rcppCfEditar(id) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.classList.add('editar');
+  const campo = el.querySelector('input,textarea');
+  if (campo) campo.focus();
+}
+
 async function rcppAbrirCliente(nif) {
   const el = document.getElementById('rcpp-resultados');
   el.innerHTML = '<span class="spinner"></span>A carregar a ficha…';
@@ -4769,8 +4829,9 @@ function rcppRenderCliente() {
                 ['rcpp', `RCPP (${r.projetos.length})`]]
     .map(([k, t]) => `<button class="rcpp-tab${RCPP.clienteTab === k ? ' on' : ''}" onclick="rcppClienteTab('${k}')">${t}</button>`).join('');
 
+  const leitura = !!r.somente_leitura;
   let corpo = '';
-  if (RCPP.clienteTab === 'ficha') corpo = rcppFormFicha(c);
+  if (RCPP.clienteTab === 'ficha') corpo = rcppFormFicha(c, leitura);
   else if (RCPP.clienteTab === 'fidelizacoes') corpo = rcppTabelaFidelizacoes(r);
   else corpo = rcppListaProjetos(r);
 
@@ -4787,6 +4848,8 @@ function rcppRenderCliente() {
       </div>
     </div>
     <div class="rcpp-tabs">${tabs}</div>
+    ${leitura ? `<div class="rcpp-ro">Ficha de <b>${rcppEsc(c.username || 'outro assistente')}</b> — está em leitura.
+      Podes consultar e registar uma venda; alterar a ficha é de quem tem o cliente na carteira.</div>` : ''}
     <div id="rcpp-cliente-corpo">${corpo}</div>`;
 }
 
@@ -4797,44 +4860,66 @@ function rcppVoltarResultados() {
 }
 
 // ── Ficha editável ─────────────────────────────────────────────────────────
-function rcppFormFicha(c) {
-  const linhas = (c.contactos || []).map((x, i) => rcppContactoHtml(x, i)).join('');
+function rcppFormFicha(c, leitura) {
+  const linhas = (c.contactos || []).map((x, i) => rcppContactoHtml(x, i, leitura)).join('');
   const hist = (c.historico || []).slice().reverse().map(h =>
     `<div class="rcpp-hl"><span class="rcpp-nota">${rcppData(h.quando)} · ${rcppEsc(h.quem)}</span> — ${rcppEsc(h.o_que)}</div>`).join('');
+  const ro = leitura ? ' readonly' : '';
+
+  // As observações ficam tapadas, mesmo para o dono. O risco não é o colega
+  // ver — é o cliente ler o ecrã por cima do balcão. Uma nota como "só
+  // fecha se lhe baixarem 10€" é exactamente o que não pode ser lido por
+  // quem está do outro lado.
+  const notasId = 'rcf-cf-notas';
+  const notasCampo = leitura
+    ? `<div class="form-input" style="background:#fafafa;min-height:2.1rem">${rcppEsc(c.notas) || '<span class="rcpp-nota">sem observações</span>'}</div>`
+    : `<input class="form-input" id="rcf-notas" value="${rcppEsc(c.notas)}" placeholder="Só fecha se lhe baixarem 10€…">`;
 
   return `<div class="rcpp-grid" style="grid-template-columns:2fr 1fr 1fr">
-      <div><span class="rcpp-cr">Nome *</span><input class="form-input" id="rcf-nome" value="${rcppEsc(c.nome)}"></div>
-      <div><span class="rcpp-cr">Código postal</span><input class="form-input" id="rcf-cp" placeholder="0000-000" value="${rcppEsc(c.codigo_postal)}"></div>
-      <div><span class="rcpp-cr">Localidade</span><input class="form-input" id="rcf-loc" value="${rcppEsc(c.localidade)}"></div>
+      <div><span class="rcpp-cr">Nome *</span><input class="form-input" id="rcf-nome" value="${rcppEsc(c.nome)}"${ro}></div>
+      <div><span class="rcpp-cr">Código postal</span><input class="form-input" id="rcf-cp" placeholder="0000-000" value="${rcppEsc(c.codigo_postal)}"${ro}></div>
+      <div><span class="rcpp-cr">Localidade</span><input class="form-input" id="rcf-loc" value="${rcppEsc(c.localidade)}"${ro}></div>
     </div>
     <div class="rcpp-grid" style="grid-template-columns:2fr 1fr; margin-top:.5rem">
-      <div><span class="rcpp-cr">Morada</span><input class="form-input" id="rcf-morada" value="${rcppEsc(c.morada)}"></div>
-      <div><span class="rcpp-cr">E-mail</span><input class="form-input" id="rcf-email" value="${rcppEsc(c.email)}"></div>
+      <div><span class="rcpp-cr">Morada</span><input class="form-input" id="rcf-morada" value="${rcppEsc(c.morada)}"${ro}></div>
+      <div><span class="rcpp-cr">E-mail</span><input class="form-input" id="rcf-email" value="${rcppEsc(c.email)}"${ro}></div>
     </div>
     <div class="rcpp-fl">Contactos</div>
     <div id="rcf-contactos">${linhas}</div>
-    <div class="rcpp-acc" style="margin-top:.3rem"><button class="rcpp-b" onclick="rcppContactoMais()">+ Contacto</button></div>
-    <div class="rcpp-fl">Notas</div>
-    <input class="form-input" id="rcf-notas" value="${rcppEsc(c.notas)}" placeholder="Prefere ser contactado depois das 18h…">
-    <div class="rcpp-acc" style="margin-top:.8rem">
+    ${leitura ? '' : '<div class="rcpp-acc" style="margin-top:.3rem"><button class="rcpp-b" onclick="rcppContactoMais()">+ Contacto</button></div>'}
+    <div class="rcpp-fl">Observações <span class="rcpp-nota">· confidencial</span></div>
+    <div class="rcpp-cf" id="${notasId}">
+      <div class="rcpp-cf-txt">${notasCampo}</div>
+      <button type="button" class="rcpp-cf-btn"
+        onmousedown="rcppCfVer('${notasId}',true)"
+        onmouseup="rcppCfVer('${notasId}',false)"
+        onmouseleave="rcppCfVer('${notasId}',false)"
+        ontouchstart="rcppCfVer('${notasId}',true);event.preventDefault()"
+        ontouchend="rcppCfVer('${notasId}',false)"
+        ontouchcancel="rcppCfVer('${notasId}',false)">Manter premido para ver</button>
+      ${leitura ? '' : `<button type="button" class="rcpp-cf-btn" onclick="rcppCfEditar('${notasId}')">Editar</button>`}
+      <div class="rcpp-cf-aviso">Não fica à vista: o cliente pode estar a ler o ecrã.</div>
+    </div>
+    ${leitura ? '' : `<div class="rcpp-acc" style="margin-top:.8rem">
       <button class="rcpp-b forte" onclick="rcppGuardarFicha(this)">Guardar ficha</button>
       <span class="rcpp-nota" id="rcf-estado">${c.atualizado_em
         ? `Última alteração ${rcppData(c.atualizado_em)} por ${rcppEsc(c.atualizado_por)}.`
         : 'Ficha nunca editada.'}</span>
-    </div>
-    <div class="rcpp-nota" style="margin-top:.5rem">A morada não veio na exportação do dossier do PHC — escreve-a aqui
-      ao atender; mais tarde importa-se de uma vez a partir da ficha de cliente do PHC.</div>
+    </div>`}
+    ${leitura ? '' : `<div class="rcpp-nota" style="margin-top:.5rem">A morada não veio na exportação do dossier do PHC — escreve-a aqui
+      ao atender; mais tarde importa-se de uma vez a partir da ficha de cliente do PHC.</div>`}
     ${hist ? `<div class="rcpp-fl">Histórico da ficha</div>${hist}` : ''}`;
 }
 
-function rcppContactoHtml(x, i) {
+function rcppContactoHtml(x, i, leitura) {
   const tipos = [['telemovel', 'Telemóvel'], ['telefone', 'Telefone'], ['email', 'E-mail'], ['outro', 'Outro']];
   const ops = tipos.map(([k, t]) => `<option value="${k}"${(x && x.tipo) === k ? ' selected' : ''}>${t}</option>`).join('');
+  const ro = leitura ? ' readonly' : '';
   return `<div class="rcpp-acc" style="margin-top:.3rem">
-    <select class="form-input rcf-ct" style="max-width:140px">${ops}</select>
-    <input class="form-input rcf-cv" style="flex:1;min-width:150px" value="${rcppEsc(x && x.valor)}" placeholder="Número ou endereço">
-    <input class="form-input rcf-cn" style="max-width:160px" value="${rcppEsc(x && x.nome)}" placeholder="Nota (loja, filho…)">
-    <button class="rcpp-b" onclick="this.parentNode.remove()">✕</button>
+    <select class="form-input rcf-ct" style="max-width:140px"${leitura ? ' disabled' : ''}>${ops}</select>
+    <input class="form-input rcf-cv" style="flex:1;min-width:150px" value="${rcppEsc(x && x.valor)}" placeholder="Número ou endereço"${ro}>
+    <input class="form-input rcf-cn" style="max-width:160px" value="${rcppEsc(x && x.nome)}" placeholder="Nota (loja, filho…)"${ro}>
+    ${leitura ? '' : '<button class="rcpp-b" onclick="this.parentNode.remove()">✕</button>'}
   </div>`;
 }
 
