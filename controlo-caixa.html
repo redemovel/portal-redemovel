@@ -5258,15 +5258,18 @@ async function rcppLoteAbrir() {
     RCPP.assistentes = a.assistentes;
   }
   // Na origem cabem TODOS, inclusive quem já saiu — é precisamente esse o
-  // caso de uso. No destino, só quem está cá; disso trata o servidor.
-  const ops = (extra) => RCPP.assistentes.map(a =>
-    `<option value="${rcppEsc(a.username)}">${rcppEsc(a.username)} (${a.n})</option>`).join('');
+  // caso de uso. No destino só quem está cá: o servidor recusa na mesma,
+  // mas oferecer uma opção que vai ser recusada é fazer perder tempo.
+  const opt = a => `<option value="${rcppEsc(a.username)}">${rcppEsc(a.username)}` +
+    `${a.ativo === false ? ' (saiu)' : ''} — ${a.n} aberto${a.n === 1 ? '' : 's'}</option>`;
+  const opsTodos = () => RCPP.assistentes.map(opt).join('');
+  const opsAtivos = () => RCPP.assistentes.filter(a => a.ativo !== false).map(opt).join('');
   el.innerHTML = `<div class="rcpp-ro" style="background:#f4f7ff;border-color:#c9d8ff;color:#24407a">
       <div class="rcpp-acc" style="margin-top:0;flex-wrap:wrap">
         <span>De</span>
-        <select class="form-input" style="max-width:200px" id="rcpp-lote-de" onchange="rcppLoteInvalidar()"><option value="">—</option>${ops()}</select>
+        <select class="form-input" style="max-width:200px" id="rcpp-lote-de" onchange="rcppLoteInvalidar()"><option value="">—</option>${opsTodos()}</select>
         <span>para</span>
-        <select class="form-input" style="max-width:200px" id="rcpp-lote-para" onchange="rcppLoteInvalidar()">${ops()}</select>
+        <select class="form-input" style="max-width:200px" id="rcpp-lote-para" onchange="rcppLoteInvalidar()">${opsAtivos()}</select>
         <span>loja</span>
         <select class="form-input" style="max-width:120px" id="rcpp-lote-loja" onchange="rcppLoteInvalidar()"><option value="">Todas</option>
           <option>L8A</option><option>LOV</option><option>LOA</option><option>LLI</option><option>LAR</option></select>
@@ -5488,8 +5491,8 @@ async function rcppReatribuirDaFicha(nif, nome) {
     if (!a.ok) { el.innerHTML = `<div class="alerta alerta-erro">${rcppEsc(a.erro || 'Erro.')}</div>`; return; }
     RCPP.assistentes = a.assistentes;
   }
-  const ops = RCPP.assistentes.map(a =>
-    `<option value="${rcppEsc(a.username)}">${rcppEsc(a.username)} (${a.n})</option>`).join('');
+  const ops = RCPP.assistentes.filter(a => a.ativo !== false).map(a =>
+    `<option value="${rcppEsc(a.username)}">${rcppEsc(a.username)} — ${a.n} aberto${a.n === 1 ? '' : 's'}</option>`).join('');
   el.innerHTML = `<div class="rcpp-ro" style="background:#f4f7ff;border-color:#c9d8ff;color:#24407a">
       Passa <b>${rcppEsc(nome)}</b> para outro assistente. Os projetos abertos seguem;
       os fechados ficam com quem os fez, e os contratos não mudam de dono.
@@ -5525,7 +5528,8 @@ async function rcppAbrirReatribuir(nif, nome) {
     if (!a.ok) { el.innerHTML = `<div class="alerta alerta-erro">${rcppEsc(a.erro || 'Erro.')}</div>`; return; }
     RCPP.assistentes = a.assistentes;
   }
-  const ops = RCPP.assistentes.map(a => `<option value="${rcppEsc(a.username)}">${rcppEsc(a.username)} (${a.n})</option>`).join('');
+  const ops = RCPP.assistentes.filter(a => a.ativo !== false).map(a =>
+    `<option value="${rcppEsc(a.username)}">${rcppEsc(a.username)} — ${a.n} aberto${a.n === 1 ? '' : 's'}</option>`).join('');
   el.innerHTML = `<p class="rodape-nota" style="margin:0 0 .4rem">Passa <strong>${rcppEsc(nome)}</strong> para outro
       assistente. Todos os projetos abertos deste cliente seguem com ele; os já fechados ficam com quem os fez.</p>
     <div class="rcpp-acc" style="margin-top:0">
