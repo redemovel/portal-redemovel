@@ -1058,6 +1058,7 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
     <div class="rcpp-subabas">
       <button class="rcpp-sb ativa" data-rcpp="negocios" onclick="rcppAba('negocios')">📋 Negócios</button>
       <button class="rcpp-sb" data-rcpp="clientes" onclick="rcppAba('clientes')">👤 Clientes</button>
+      <button class="rcpp-sb" data-rcpp="winback" onclick="rcppAba('winback')">↩️ Win Back</button>
       <button class="rcpp-sb" data-rcpp="registo" onclick="rcppAba('registo')">➕ Registo novo</button>
       <button class="rcpp-sb" data-rcpp="coordenacao" onclick="rcppAba('coordenacao')" hidden>🔄 Coordenação</button>
     </div>
@@ -1069,6 +1070,16 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
         <div class="rcpp-kpis" id="rcpp-mesa-kpis"></div>
         <div class="rcpp-chips" id="rcpp-mesa-chips"></div>
         <div id="rcpp-mesa-lista"><p class="rodape-nota">A carregar…</p></div>
+      </div>
+    </div>
+
+    <!-- ── Win Back: ex-clientes que vale a pena voltar a procurar ──
+         Nascem de uma perda. A data sai do motivo: quem foi para a
+         concorrência assinou lá 24 meses, e fala-se três meses antes do
+         fim. Só aparecem aqui quando essa data chega. -->
+    <div class="rcpp-secao" id="rcpp-winback" hidden>
+      <div class="cartao">
+        <div id="rcpp-wb-lista"><p class="rodape-nota">A carregar…</p></div>
       </div>
     </div>
 
@@ -4286,6 +4297,23 @@ const RCPP_TIPOS = {
 };
 const RCPP_PERMANENCIAS = [24, 36, 30, 18, 12];
 
+// Win Back: quantos meses até valer a pena voltar a falar.
+// Tem de bater certo com WINBACK_MESES no servidor (lib/rcpp.js) — aqui
+// serve só para mostrar a sugestão antes de gravar; quem decide é o
+// servidor. Se um dia divergirem, é o servidor que manda.
+const RCPP_WINBACK_MESES = {
+  concorrencia: 21, preco: 21, mudou_morada: 12,
+  nao_contactavel: 3, deixou_precisar: 0, outro: 0,
+};
+const RCPP_WINBACK_PORQUE = {
+  concorrencia: 'Assinou 24 meses noutro lado — falar 3 meses antes de acabar.',
+  preco: 'Saiu por preço; provavelmente foi para outro contrato de 24 meses.',
+  mudou_morada: 'Pode voltar a precisar, mas sem relógio de contrato.',
+  nao_contactavel: 'Isto não é uma perda, é uma falha de contacto. Tentar outra vez.',
+  deixou_precisar: 'Fechou, emigrou ou deixou mesmo de precisar — não há volta a dar.',
+  outro: 'Sem motivo conhecido não se inventa uma data. Põe os meses se souberes.',
+};
+
 const RCPP = {
   aba: 'negocios',
   mesa: null, como: '', assistentes: null, filtro: 'todos', detalhes: {},
@@ -4367,6 +4395,7 @@ function rcppAba(nome) {
 
   if (nome === 'registo' && !document.getElementById('rcpp-registo-form').innerHTML) rcppRegistoForm();
   if (nome === 'coordenacao' && !RCPP.coord) rcppCarregarCoordenacao();
+  if (nome === 'winback') rcppCarregarWinbacks();
   if (nome === 'clientes') { const q = document.getElementById('rcpp-q'); if (q) q.focus(); }
 }
 
@@ -4566,11 +4595,22 @@ function rcppPainel(id, tipo) {
     const ops = Object.keys(RCPP_PERDA).map(k => `<option value="${k}">${RCPP_PERDA[k]}</option>`).join('');
     el.innerHTML = `<div class="rcpp-fl" style="margin-top:0">Porque se perdeu?</div>
       <div class="rcpp-acc" style="margin-top:0">
-        <select class="form-input" style="max-width:200px" id="rcpp-perda-${id}">${ops}</select>
+        <select class="form-input" style="max-width:200px" id="rcpp-perda-${id}" onchange="rcppPerdaMotivo('${id}')">${ops}</select>
         <input class="form-input" style="flex:1;min-width:180px" type="text" id="rcpp-perdat-${id}" placeholder="Detalhe (opcional)">
         <button class="rcpp-b perda" onclick="rcppPerder('${id}')">Registar perda</button>
       </div>
+      <div class="rcpp-fl">Voltar a falar com ele?</div>
+      <div class="rcpp-acc" style="margin-top:0">
+        <input class="form-input" style="max-width:90px" type="number" min="0" max="36" id="rcpp-wb-${id}">
+        <span class="rcpp-nota">meses &nbsp;·&nbsp; 0 = não voltar a pegar</span>
+        <label class="rcpp-nota" style="display:flex;align-items:center;gap:.3rem;margin-left:.6rem">
+          <input type="checkbox" id="rcpp-wbnc-${id}" onchange="rcppPerdaMotivo('${id}', true)">
+          O cliente pediu para não ser contactado
+        </label>
+      </div>
+      <div class="rcpp-nota" style="margin-top:.3rem" id="rcpp-wbp-${id}"></div>
       <div class="rcpp-nota" style="margin-top:.4rem">Vai para a coordenação analisar. Se for engano, a coordenação anula.</div>`;
+    rcppPerdaMotivo(id);
   } else {
     // Onde está este contrato na régua decide quanto vale cada canal. A
     // janela do RCPP abre no mês 22, por isso quem fecha dentro da janela
@@ -4683,11 +4723,38 @@ async function rcppAdiar(id) {
   await rcppDepois(r);
 }
 
+// Ao escolher o motivo, sugere quando voltar a falar — e explica porquê.
+// A data de win back não é uma só para todos: quem foi para a concorrência
+// assinou lá 24 meses e só vale a pena falar três meses antes do fim; quem
+// não foi contactado tenta-se outra vez daqui a três.
+function rcppPerdaMotivo(id, soTexto) {
+  const motivo = document.getElementById('rcpp-perda-' + id).value;
+  const campo = document.getElementById('rcpp-wb-' + id);
+  const nc = document.getElementById('rcpp-wbnc-' + id);
+  const nota = document.getElementById('rcpp-wbp-' + id);
+  if (!campo || !nota) return;
+  if (!soTexto) campo.value = RCPP_WINBACK_MESES[motivo] != null ? RCPP_WINBACK_MESES[motivo] : 0;
+  const travado = nc && nc.checked;
+  campo.disabled = !!travado;
+  const meses = Number(campo.value) || 0;
+  if (travado) {
+    nota.innerHTML = '<b>Não vai haver win back.</b> Fica registado que o cliente não quer ser contactado.';
+    return;
+  }
+  if (!meses) { nota.textContent = RCPP_WINBACK_PORQUE[motivo] || ''; return; }
+  const d = new Date(); d.setMonth(d.getMonth() + meses);
+  nota.innerHTML = (RCPP_WINBACK_PORQUE[motivo] || '') +
+    ` <b>Volta à mesa em ${d.toLocaleDateString('pt-PT', { month: 'long', year: 'numeric' })}.</b>`;
+}
+
 async function rcppPerder(id) {
   if (!confirm('Registar como perdido? Passa para a coordenação.')) return;
+  const nc = document.getElementById('rcpp-wbnc-' + id);
   await rcppDepois(await chamarApi({ acao: 'mudarEstagioRcpp', id, estagio: 'perdido',
     motivo_perda: document.getElementById('rcpp-perda-' + id).value,
-    motivo_perda_texto: document.getElementById('rcpp-perdat-' + id).value }));
+    motivo_perda_texto: document.getElementById('rcpp-perdat-' + id).value,
+    winback_meses: Number(document.getElementById('rcpp-wb-' + id).value) || 0,
+    nao_contactar: !!(nc && nc.checked) }));
 }
 
 async function rcppFechar(id, botao) {
@@ -5340,6 +5407,71 @@ async function rcppLoteAplicar(quantos) {
       ${(r.falhas || []).length ? ` <span style="color:#a00">${r.falhas.length} falha(s).</span>` : ''}</div>`;
   RCPP.assistentes = null; RCPP.fichas = {};
   await rcppCarregarCoordenacao();
+}
+
+// ── Win Back (2026-11-30) ────────────────────────────────────────────────
+// Ex-clientes cuja data de voltar a falar chegou. Cada um traz agarrado o
+// que tinha, porque saiu e o que ficou escrito na altura: vinte e um meses
+// depois quem pega no telefone não faz ideia do que aconteceu, e sem isso
+// é uma chamada fria com um nome.
+const RCPP_WB_RESULTADO = {
+  recuperado: 'Recuperado',
+  sem_sucesso: 'Sem sucesso',
+  nao_contactar: 'Pediu para não ser contactado',
+};
+
+async function rcppCarregarWinbacks() {
+  const el = document.getElementById('rcpp-wb-lista');
+  el.innerHTML = '<span class="spinner"></span>A carregar…';
+  const r = await chamarApi({ acao: 'winbacksRcpp' });
+  if (!r.ok) { el.innerHTML = `<div class="alerta alerta-erro">${rcppEsc(r.erro || 'Erro.')}</div>`; return; }
+  RCPP.winbacks = r.winbacks;
+  if (!r.winbacks.length) {
+    el.innerHTML = `<div class="rcpp-vazio">Nenhum win back para hoje.
+      <div class="rcpp-nota" style="margin-top:.4rem">Aparecem aqui os clientes que se perderam e cuja
+      data de voltar a falar chegou. Essa data é marcada no momento da perda.</div></div>`;
+    return;
+  }
+  el.innerHTML = r.winbacks.map(w => {
+    const tinha = (w.linhas || []).map(l =>
+      `${rcppEsc(l.produto)}${l.servico_norm ? ` <span class="rcpp-nota">${rcppEsc(l.servico_norm)}</span>` : ''}`).join(' · ');
+    return `<div class="rcpp-c">
+      <div class="rcpp-ch" style="cursor:default">
+        <div>
+          <div class="rcpp-nome">${rcppEsc(w.cliente_nome)}</div>
+          <div class="rcpp-sub">${rcppEsc(w.cliente_nif)}${w.loja ? ' · ' + rcppEsc(w.loja) : ''}
+            ${w.contacto ? ' · ' + rcppEsc(w.contacto) : ''}</div>
+        </div>
+        <div class="rcpp-dir">
+          <span class="rcpp-est">perdido por ${rcppEsc(RCPP_PERDA[w.motivo_perda] || w.motivo_perda || '—')}</span>
+          <div class="rcpp-nota" style="margin-top:.3rem">há ${w.winback_meses || '?'} meses</div>
+        </div>
+      </div>
+      ${tinha ? `<div class="rcpp-nota" style="margin-top:.3rem">Tinha: ${tinha}</div>` : ''}
+      ${w.motivo_perda_texto ? `<div class="rcpp-nota" style="margin-top:.2rem">Na altura ficou escrito:
+        <em>${rcppEsc(w.motivo_perda_texto)}</em></div>` : ''}
+      <div class="rcpp-acc" style="margin-top:.5rem">
+        <select class="form-input" style="max-width:220px" id="rcpp-wbr-${rcppEsc(w.id)}">
+          ${Object.keys(RCPP_WB_RESULTADO).map(k =>
+            `<option value="${k}">${RCPP_WB_RESULTADO[k]}</option>`).join('')}
+        </select>
+        <input class="form-input" style="flex:1;min-width:160px" type="text"
+          id="rcpp-wbn-${rcppEsc(w.id)}" placeholder="Nota (opcional)">
+        <button class="rcpp-b forte" onclick="rcppFecharWinback('${rcppEsc(w.id)}')">Registar</button>
+        ${w.cliente_nif ? `<button class="rcpp-b" onclick="rcppIrParaCliente('${rcppEsc(w.cliente_nif)}')">Ficha</button>` : ''}
+      </div>
+    </div>`;
+  }).join('');
+}
+
+async function rcppFecharWinback(id) {
+  const res = document.getElementById('rcpp-wbr-' + id).value;
+  if (res === 'nao_contactar' &&
+      !confirm('Marcar que o cliente não quer ser contactado?\n\nNão volta a aparecer em win back.')) return;
+  const r = await chamarApi({ acao: 'fecharWinback', id, resultado: res,
+    nota: document.getElementById('rcpp-wbn-' + id).value });
+  if (!r.ok) { alert(r.erro || 'Erro.'); return; }
+  await rcppCarregarWinbacks();
 }
 
 async function rcppCarregarCoordenacao() {
