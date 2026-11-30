@@ -409,6 +409,14 @@
     .rcpp-kpis { grid-template-columns:repeat(2,1fr); }
     .rcpp-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
   }
+
+/* Campos numéricos: sem setas e imunes à roda do rato.
+   As setas de incremento são um alvo pequeno ao lado do campo, e a roda
+   do rato altera o valor de um campo com foco enquanto se percorre a
+   página — mudava quantidades sem ninguém dar por isso. (2026-11-30) */
+input[type=number]::-webkit-outer-spin-button,
+input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+input[type=number] { -moz-appearance: textfield; appearance: textfield; }
 </style>
 </head>
 <body>
@@ -6287,6 +6295,15 @@ async function carregarContaCorrente() {
     if (guardada) { SESSAO = JSON.parse(guardada); entrarNoPainel(); }
   } catch (_) {}
 })();
+
+/* A roda do rato não mexe em campos numéricos.
+   Só um campo COM FOCO reage à roda; tirar-lhe o foco deixa a página
+   percorrer normalmente e o valor fica como estava. Em captura, para
+   apanhar também os campos criados por JS depois do arranque. */
+document.addEventListener('wheel', function (e) {
+  var el = document.activeElement;
+  if (el && el === e.target && el.tagName === 'INPUT' && el.type === 'number') el.blur();
+}, { passive: true, capture: true });
 </script>
 </body>
 </html>

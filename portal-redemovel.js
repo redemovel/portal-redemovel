@@ -1,3 +1,29 @@
+// Campos numéricos: sem setas e imunes à roda do rato. (2026-11-30)
+// As setas são um alvo pequeno colado ao campo, e a roda do rato altera o
+// valor de um campo com foco enquanto se percorre a página — mudava
+// quantidades sem ninguém dar por isso. Instala-se uma vez, à cabeça, para
+// valer em todos os painéis, incluindo os que se desenham mais tarde.
+(function () {
+  function instalar() {
+    if (document.getElementById('sem-roda-numerica')) return;
+    var st = document.createElement('style');
+    st.id = 'sem-roda-numerica';
+    st.textContent =
+      'input[type=number]::-webkit-outer-spin-button,' +
+      'input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}' +
+      'input[type=number]{-moz-appearance:textfield;appearance:textfield}';
+    document.head.appendChild(st);
+  }
+  if (document.head) instalar();
+  else document.addEventListener('DOMContentLoaded', instalar);
+  // Só um campo COM FOCO reage à roda; tirar-lhe o foco deixa a página
+  // percorrer normalmente e o valor fica como estava.
+  document.addEventListener('wheel', function (e) {
+    var el = document.activeElement;
+    if (el && el === e.target && el.tagName === 'INPUT' && el.type === 'number') el.blur();
+  }, { passive: true, capture: true });
+})();
+
 const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzD855AIX6BOudkvhvF3vI11dcmcaf2j5fWWKrTUUWGbHERSY-oqu8w4qCyuo-sYk_uKw/exec';
 
 // 2026-09-12 (Fase 1b — routing shim): o registo de ponto (e a autenticação
