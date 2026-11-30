@@ -436,6 +436,15 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
 .rcpp-ro { background:#fff8e1; border:1px solid #ffe0a3; border-radius:8px; padding:.5rem .7rem;
   font-size:.8rem; color:#7a5800; margin-bottom:.6rem; }
 .rcpp-ro b { font-weight:700; }
+
+/* Linha de fidelização clicável: abre o negócio por trás dela. */
+.rcpp-clicavel { cursor:pointer; }
+.rcpp-clicavel:hover { background:#f4f7ff; }
+.rcpp-neg { margin-top:.8rem; border:1px solid #c9d8ff; background:#f8faff; border-radius:8px; padding:.7rem .9rem; }
+.rcpp-neg h4 { margin:0 0 .5rem; font-size:.95rem; }
+.rcpp-neg dl { display:grid; grid-template-columns:auto 1fr; gap:.25rem .8rem; margin:0; font-size:.82rem; }
+.rcpp-neg dt { color:var(--text-muted); white-space:nowrap; }
+.rcpp-neg dd { margin:0; font-weight:600; }
 </style>
 </head>
 <body>
@@ -5166,13 +5175,79 @@ async function rcppGuardarFicha(botao) {
 }
 
 // ── Fidelizações e RCPP do cliente ─────────────────────────────────────────
+// ── O negócio por trás de uma fidelização (2026-11-30) ───────────────────
+// Um contrato já renovado deixa de ter projeto na lista RCPP — e bem, o
+// próximo só nasce ao 21.º mês. Mas os dados do negócio continuam a ser
+// precisos: o Nº RC para procurar no PHC, quem o fez, em que canal, de que
+// projeto veio. Estavam gravados e não havia por onde lá chegar.
+const RCPP_CANAL_NOME = {
+  nba: 'NBA', nba_oferta_publica: 'NBA — oferta pública aceite',
+  app_retencao: 'App Retenção', nenhum: 'Fora de NBA e da App',
+  retencao: 'Retenção (Ret Offer 1)', nao_comissionavel: 'NÃO COMISSIONÁVEL',
+};
+const RCPP_REGUA_NOME = {
+  antecipada: 'Refidelização antecipada', final_contrato: 'Final de contrato',
+  servico_existente: 'Refidelização de serviço existente',
+};
+const RCPP_NATUREZA_NOME = {
+  movel: 'Móvel', pos_pago: 'Pós-pago', pre_pago: 'Pré-pago',
+  bundle_fixo: 'Bundle fixo', bundle_convergente: 'Bundle convergente',
+  fixo: 'Fixo', outro: 'Outro',
+};
+
+function rcppVerNegocio(id) {
+  const caixa = document.getElementById('rcpp-negocio');
+  if (!caixa) return;
+  const r = RCPP.fichas[RCPP.clienteAberto];
+  const l = (r && r.contratos || []).find(x => String(x.id) === String(id));
+  if (!l) { caixa.innerHTML = ''; return; }
+  if (caixa.dataset.aberto === String(id)) {   // segundo clique fecha
+    caixa.innerHTML = ''; caixa.dataset.aberto = ''; return;
+  }
+  caixa.dataset.aberto = String(id);
+
+  const campo = (rotulo, valor, nota) => valor
+    ? `<dt>${rotulo}</dt><dd>${rcppEsc(valor)}${nota ? ` <span class="rcpp-nota">${nota}</span>` : ''}</dd>`
+    : '';
+
+  caixa.innerHTML = `<div class="rcpp-neg">
+      <h4>${rcppEsc(l.produto || '(sem produto)')}</h4>
+      <dl>
+        ${campo('Nº de serviço', l.servico, l.servico_tipo ? '· ' + rcppEsc(l.servico_tipo) : '')}
+        ${campo('Nº RC', l.nrc)}
+        ${campo('Referência', l.referencia)}
+        ${campo('Tipo', RCPP_TIPOS[l.tipo] || l.tipo)}
+        ${campo('Natureza', RCPP_NATUREZA_NOME[l.natureza_doc] || l.natureza_doc)}
+        ${campo('Canal', RCPP_CANAL_NOME[l.canal] || l.canal)}
+        ${campo('Momento', RCPP_REGUA_NOME[l.regua] || l.regua)}
+        <dt>Permanência</dt><dd>${l.meses}m · ${rcppData(l.inicio)} a ${rcppData(l.fim)}</dd>
+        ${campo('Janela de renovação', rcppData(l.data_janela))}
+        ${campo('Loja', l.loja)}
+        <dt>Negócio de</dt><dd>${rcppEsc(l.username || '—')}</dd>
+        ${l.criado_por && l.criado_por !== l.username
+          ? `<dt>Registado por</dt><dd>${rcppEsc(l.criado_por)}</dd>` : ''}
+        ${campo('Registado em', rcppData(l.criado_em))}
+        <dt>Origem</dt><dd>${l.origem === 'app' ? 'registado nesta aplicação' : 'importado do PHC'}</dd>
+        ${campo('Documento', l.doc)}
+        ${l.superado_por ? `<dt>Substituído por</dt><dd>${rcppEsc(l.superado_por)}</dd>` : ''}
+      </dl>
+      ${l.chave_fraca ? `<div class="rcpp-nota" style="margin-top:.5rem">⚠️ Esta linha não trouxe número de
+        serviço. É identificada por NIF + família, o que é menos seguro: pode não detectar que foi
+        substituída por outra.</div>` : ''}
+      <div class="rcpp-acc" style="margin-top:.6rem">
+        <button class="rcpp-b" onclick="rcppVerNegocio('${rcppEsc(id)}')">Fechar</button>
+      </div>
+    </div>`;
+  caixa.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
 function rcppTabelaFidelizacoes(r) {
   if (!r.contratos.length) return '<div class="rcpp-vazio">Sem fidelizações no histórico.</div>';
   const hoje = rcppHoje();
   const linhas = r.contratos.map(l => {
     const acabou = l.fim && l.fim < hoje;
     const cls = l.superado ? 'velha' : acabou ? 'acabou' : '';
-    return `<tr class="${cls}">
+    return `<tr class="${cls} rcpp-clicavel" onclick="rcppVerNegocio('${rcppEsc(l.id)}')" title="Ver o negócio">
       <td>${rcppEsc(l.produto || '(sem produto)')}</td>
       <td class="rcpp-num">${rcppEsc(l.servico || '—')}</td>
       <td>${rcppEsc(RCPP_TIPOS[l.tipo] ? RCPP_TIPOS[l.tipo].toLowerCase() : (l.tipo || '—'))}</td>
@@ -5180,7 +5255,8 @@ function rcppTabelaFidelizacoes(r) {
       <td>${rcppData(l.inicio)}</td>
       <td>${rcppData(l.fim)}</td>
       <td>${rcppEsc(l.loja || '')}</td>
-      <td>${l.superado ? '<em>substituído</em>' : acabou ? '<em>terminado</em>' : 'em vigor'}${l.origem === 'app' ? ' · <em>registado aqui</em>' : ''}</td>
+      <td>${l.superado ? '<em>substituído</em>' : acabou ? '<em>terminado</em>' : 'em vigor'}${l.origem === 'app' ? ' · <em>registado aqui</em>' : ''}
+        <span class="rcpp-nota" style="margin-left:.3rem">ver →</span></td>
     </tr>`;
   }).join('');
   return `<p class="rodape-nota">${r.n_contratos} linha${r.n_contratos === 1 ? '' : 's'} no histórico,
@@ -5188,7 +5264,8 @@ function rcppTabelaFidelizacoes(r) {
       conversa de renovação.</p>
     <table class="rcpp-tabela" style="margin-top:.5rem">
       <thead><tr><th>Produto</th><th>Nº de serviço</th><th>Tipo</th><th>Perm.</th><th>Início</th><th>Fim</th><th>Loja</th><th>Estado</th></tr></thead>
-      <tbody>${linhas}</tbody></table>`;
+      <tbody>${linhas}</tbody></table>
+    <div id="rcpp-negocio"></div>`;
 }
 
 function rcppListaProjetos(r) {
@@ -5228,7 +5305,14 @@ function rcppRegistoForm(cliente) {
   const mail = c ? ((c.contactos || []).find(x => (x.valor || '').includes('@')) || { valor: c.email }) : null;
 
   el.innerHTML = `
-    ${RCPP.como ? `<div class="alerta alerta-aviso">A venda fica em nome de <strong>${rcppEsc(RCPP.como)}</strong>, de quem é a mesa que estás a ver.</div>` : ''}
+    ${rcppGestao() ? `<div class="alerta alerta-aviso" id="rn-quem-caixa">
+      <label style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin:0">
+        <strong>O negócio fica em nome de</strong>
+        <select class="form-input" style="max-width:220px" id="rn-feitopor"></select>
+      </label>
+      <div class="rcpp-nota" style="margin-top:.3rem">É quem fez o negócio que conta, não quem está
+        a escrever. Por omissão és tu.</div>
+    </div>` : ''}
     ${c ? `<div class="alerta alerta-ok">Sobre a ficha de <strong>${rcppEsc(c.nome)}</strong>${c.n_contratos ? ` — ${c.n_contratos} contrato${c.n_contratos === 1 ? '' : 's'} no histórico` : ''}. A ficha não é alterada por aqui.</div>` : ''}
     <!-- O NIF primeiro, de propósito (2026-11-27): é por ele que se
          começa, e assim que estiver escrito o cliente aparece sozinho.
@@ -5275,9 +5359,31 @@ function rcppRegistoForm(cliente) {
   if (c && c.loja) { const sl = document.getElementById('rn-loja'); if (sl) sl.value = c.loja; }
   rcppRegistoCanal();
   rcppLinhaMais('novo');
+  rcppRegistoQuem();
   RCPP_NIF_PROCURADO = c ? String(c.nif || '') : '';
   const foco = document.getElementById('rn-nif');
   if (foco) foco.focus();
+}
+
+/**
+ * Enche o selector de "o negócio fica em nome de", só para a gestão.
+ * O próprio vem seleccionado: o caso normal é quem está a escrever ser
+ * quem fez o negócio, e o caso normal não deve exigir um gesto.
+ */
+async function rcppRegistoQuem() {
+  const sel = document.getElementById('rn-feitopor');
+  if (!sel) return;                       // assistente: não existe
+  const eu = (SESSAO && SESSAO.username) || '';
+  sel.innerHTML = `<option value="">${rcppEsc(eu)} (eu)</option>`;
+  if (!RCPP.assistentes) {
+    const a = await chamarApi({ acao: 'assistentesRcpp' });
+    if (!a.ok) return;
+    RCPP.assistentes = a.assistentes;
+  }
+  sel.innerHTML = `<option value="">${rcppEsc(eu)} (eu)</option>` +
+    RCPP.assistentes
+      .filter(a => a.ativo !== false && a.username !== eu)
+      .map(a => `<option value="${rcppEsc(a.username)}">${rcppEsc(a.username)}</option>`).join('');
 }
 
 // Dispara mal os nove algarismos estejam escritos, sem ser preciso sair
@@ -5422,7 +5528,11 @@ async function rcppRegistarVenda(botao) {
     acao: 'novoRcpp', cliente_nome: nome, cliente_nif: nif, nrc,
     loja: v('rn-loja'), tipo, canal: tipo === 'ativacao' ? '' : canal, contacto: v('rn-tel').trim(),
     email: v('rn-email').trim(), data_inicio: v('rn-data'), linhas,
-    paraUsername: RCPP.como || undefined,
+    // 2026-11-30: era `RCPP.como`, a mesa que estivesse aberta em Negócios.
+    // Ficava colada à sessão: bastava a coordenação ter espreitado a mesa
+    // de alguém para TODAS as vendas seguintes saírem em nome dele, em
+    // qualquer cliente, horas depois. Agora é uma escolha à vista.
+    feitoPor: v('rn-feitopor') || undefined,
   });
   botao.disabled = false; botao.textContent = 'Registar venda';
 
