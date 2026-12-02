@@ -5644,11 +5644,18 @@ async function rcppRegistarVenda(botao) {
 
 // ═══ Coordenação ═══════════════════════════════════════════════════════════
 
-// ── Entregar uma carteira inteira (2026-11-30) ───────────────────────────
+// ── Passar os RCPP de um assistente para outro (2026-11-30) ──────────────
 // O caso: alguém sai da empresa e há que passar tudo o que era seu. Um a
 // um não é trabalho, é castigo.
 //
-// Simula sempre primeiro. Um lote que mexe em centenas de fichas tem de
+// O que isto move são os PROJETOS ABERTOS da pessoa — não "a carteira dela"
+// (não há carteiras) e não os clientes onde ela fez o último negócio.
+// Corrigido em 02/12/2026: a escolha era feita pela ficha do cliente, e as
+// duas coisas divergem — apanhava projetos de outros e, pior, deixava para
+// trás projetos dela em clientes cujo último negócio foi de outro. Eram
+// precisamente esses que ficavam sem dono quando alguém saía.
+//
+// Simula sempre primeiro. Um lote que mexe em centenas de projetos tem de
 // poder ser visto antes de acontecer, e confirmar tem de ser um segundo
 // gesto, nunca o primeiro.
 async function rcppLoteAbrir() {
@@ -5721,19 +5728,20 @@ async function rcppLoteSimular() {
   res.innerHTML = `<div><b>${r.clientes}</b> cliente${r.clientes === 1 ? '' : 's'} e
       <b>${r.projetos}</b> projeto${r.projetos === 1 ? '' : 's'} aberto${r.projetos === 1 ? '' : 's'} passam para
       <b>${rcppEsc(r.para)}</b>.</div>
-    <div class="rcpp-nota" style="margin-top:.2rem">${r.projetos_fechados_intactos} projeto(s) fechado(s) ficam
-      com quem os fez. Os contratos não mudam de dono.</div>
+    <div class="rcpp-nota" style="margin-top:.2rem">Move só o que está em curso. Os projetos
+      fechados e perdidos ficam com quem os fez, os contratos não mudam de dono e as fichas
+      dos clientes não são tocadas.</div>
     ${(r.nao_encontrados || []).length ? `<div class="rcpp-nota" style="color:#a00;margin-top:.2rem">
-      Sem ficha: ${r.nao_encontrados.map(rcppEsc).join(', ')}</div>` : ''}
+      Sem RCPP aberto: ${r.nao_encontrados.map(rcppEsc).join(', ')}</div>` : ''}
     ${ex ? `<div style="margin-top:.4rem">${ex}</div>` : ''}
     ${r.clientes > (r.exemplos || []).length ? `<div class="rcpp-nota">… e mais ${r.clientes - r.exemplos.length}.</div>` : ''}
     <div class="rcpp-acc" style="margin-top:.6rem">
-      <button class="rcpp-b forte" onclick="rcppLoteAplicar(${r.clientes})">Confirmar — passar ${r.clientes} cliente(s)</button>
+      <button class="rcpp-b forte" onclick="rcppLoteAplicar(${r.projetos})">Confirmar — passar ${r.projetos} projeto(s)</button>
     </div>`;
 }
 
 async function rcppLoteAplicar(quantos) {
-  if (!confirm('Passar ' + quantos + ' cliente(s) e os respectivos projetos abertos?\n\nFica registado no histórico de cada projeto.')) return;
+  if (!confirm('Passar ' + quantos + ' projeto(s) abertos?\n\nOs fechados e perdidos ficam como estão. Fica registado no histórico de cada projeto.')) return;
   const res = document.getElementById('rcpp-lote-res');
   res.innerHTML = '<span class="spinner"></span>A reatribuir…';
   const r = await chamarApi(rcppLotePedido(true));
@@ -5989,8 +5997,9 @@ async function rcppReatribuirDaFicha(nif, nome) {
   const ops = RCPP.assistentes.filter(a => a.ativo !== false).map(a =>
     `<option value="${rcppEsc(a.username)}">${rcppEsc(a.username)} — ${a.n} aberto${a.n === 1 ? '' : 's'}</option>`).join('');
   el.innerHTML = `<div class="rcpp-ro" style="background:#f4f7ff;border-color:#c9d8ff;color:#24407a">
-      Passa <b>${rcppEsc(nome)}</b> para outro assistente. Os projetos abertos seguem;
-      os fechados ficam com quem os fez, e os contratos não mudam de dono.
+      Passa os <b>RCPP em curso</b> de ${rcppEsc(nome)} para outro assistente. Os fechados e
+      perdidos ficam com quem os fez, os contratos não mudam de dono e a ficha do cliente
+      fica como está — ela diz quem fez o último negócio, não de quem é o cliente.
       <div class="rcpp-acc" style="margin-top:.5rem">
         <select class="form-input" style="max-width:240px" id="rcpp-reatf-sel">${ops}</select>
         <button class="rcpp-b forte" onclick="rcppConfirmarReatribuirFicha('${rcppEsc(nif)}')">Confirmar</button>
@@ -6025,8 +6034,8 @@ async function rcppAbrirReatribuir(nif, nome) {
   }
   const ops = RCPP.assistentes.filter(a => a.ativo !== false).map(a =>
     `<option value="${rcppEsc(a.username)}">${rcppEsc(a.username)} — ${a.n} aberto${a.n === 1 ? '' : 's'}</option>`).join('');
-  el.innerHTML = `<p class="rodape-nota" style="margin:0 0 .4rem">Passa <strong>${rcppEsc(nome)}</strong> para outro
-      assistente. Todos os projetos abertos deste cliente seguem com ele; os já fechados ficam com quem os fez.</p>
+  el.innerHTML = `<p class="rodape-nota" style="margin:0 0 .4rem">Passa os <strong>RCPP em curso</strong> de
+      ${rcppEsc(nome)} para outro assistente. Os já fechados e os perdidos ficam com quem os fez.</p>
     <div class="rcpp-acc" style="margin-top:0">
       <select class="form-input" style="max-width:240px" id="rcpp-reatn-${rcppEsc(nif)}">${ops}</select>
       <button class="rcpp-b forte" onclick="rcppReatribuir('${rcppEsc(nif)}')">Confirmar</button>
