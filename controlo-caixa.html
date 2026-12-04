@@ -942,16 +942,43 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
       </ul>
 
       <h3>Fechar um negócio</h3>
+      <p style="font-size:.85rem">O painel abre já com <strong>uma fila por cada linha do contrato
+        que está a acabar</strong>, preenchida com o produto e o número de serviço que lá estavam.
+        Não tens de copiar nada à mão.</p>
       <ol style="margin:.3rem 0 .75rem 1.2rem; font-size:.85rem; line-height:1.9">
         <li>Carrega em <strong>Fechou negócio</strong>.</li>
-        <li>Escreve uma linha por cada serviço contratado, escolhendo a <strong>referência</strong> na lista e deixando o nome comercial como está na venda. <strong>Um 4P com dois móveis adicionais são três linhas</strong>, não três registos.</li>
-        <li>Escolhe a permanência de cada linha (24 meses é o normal).</li>
-        <li>Mete o <strong>Nº RC</strong> do contrato.</li>
+        <li>Em cada fila, decide na <strong>caixa da esquerda</strong> o que aconteceu àquela linha:
+          <ul style="margin:.3rem 0 .4rem 1.1rem; line-height:1.7">
+            <li><strong>Renovou</strong> (já vem escolhido) — ajusta o produto e o nº de serviço se mudaram, e a permanência.</li>
+            <li><strong>Cliente anulou</strong> — desistiu daquele serviço.</li>
+            <li><strong>Foi para a concorrência</strong> — levou-o para outro operador. Fica marcado <strong>Win Back daqui a 21 meses</strong>, que é quando o contrato lá fora entra em renovação.</li>
+            <li><strong>Já renovou noutro sítio</strong> — foi renegociado noutro documento, por outra pessoa ou directamente com a Vodafone.</li>
+            <li><strong>Mantém-se sem alteração</strong> — fica a correr como está. <strong>O RCPP não fecha</strong>: continua aberto só com essa linha, até alguém a resolver.</li>
+          </ul>
+          Escolhido um destino, os campos do contrato novo desaparecem e aparece um campo de nota.</li>
+        <li><strong>Nenhuma fila pode ficar sem resposta.</strong> Ou escreves com que produto foi
+          renovada, ou dizes o que lhe aconteceu. Se deixares uma em branco, o sistema avisa e não
+          deixa fechar — porque uma linha sem resposta é a que daqui a dois anos aparece a
+          vermelho sem ninguém saber porquê.</li>
+        <li>O botão <strong>+ Linha</strong> é para <strong>serviços novos</strong>, que não
+          substituem nenhum dos antigos. <strong>Um 4P com dois móveis adicionais são três
+          linhas</strong>, não três registos.</li>
+        <li>Mete o <strong>Nº RC</strong> do contrato, <strong>tal e qual como lá está</strong>:
+          distingue maiúsculas de minúsculas, e é por ele que se procura o contrato nos sistemas da
+          Vodafone.</li>
         <li>Indica <strong>por onde renovaste</strong> (as opções estão explicadas acima). Ao lado de cada uma está quanto vale esta renovação por aí — e isso muda conforme a altura: dentro da janela o NBA vale 100% e fora dele 50%, mas numa renovação feita cedo de mais, fora do NBA, aparece <strong>NÃO COMISSIONÁVEL</strong>, porque é mesmo isso que acontece.</li>
         <li>Confirma a data de início e carrega em <strong>Registar e fechar</strong>.</li>
       </ol>
+      <div class="alerta alerta-aviso">⚠️ <strong>O Nº de serviço (MSISDN ou ID) é obrigatório em
+        todas as linhas.</strong> É ele que liga esta venda ao RUN da Vodafone, à renovação de daqui
+        a dois anos e ao contrato que acabou de substituir. Nas linhas antigas que vieram do PHC sem
+        número, o campo aparece vazio: escreve o que está no contrato. Num fixo ou num TV NET VOZ é
+        o número de nove dígitos começado por 2.</div>
       <div class="alerta alerta-aviso">⚠️ O canal é o único dado deste fecho que <strong>ninguém consegue saber depois</strong> — nem tu, daqui a um mês. Escolhe o que aconteceu de verdade: a resposta certa vale mais do que a bonita, porque é com ela que se confere a comissão que a Vodafone paga.</div>
-      <p style="font-size:.85rem">O sistema calcula o fim da permanência e abre sozinho o RCPP da renovação seguinte, quando chegar a altura. Não tens de fazer mais nada.</p>
+      <p style="font-size:.85rem">O sistema calcula o fim da permanência e abre sozinho o RCPP da
+        renovação seguinte, quando chegar a altura. As linhas que renovaste ficam ligadas às antigas,
+        por isso o histórico do cliente passa a mostrar as velhas como <em>substituídas</em> em vez de
+        <em>terminadas</em>. Não tens de fazer mais nada.</p>
       <div class="alerta alerta-ok">Enganaste-te? A coordenação anula. O negócio volta à tua mesa e o contrato criado por engano é apagado. Pede, não deixes ficar errado.</div>
 
       <h3>Filtros</h3>
@@ -973,9 +1000,18 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
       <p style="font-size:.85rem">Clica em <strong>qualquer</strong> resultado para abrir. Tem três separadores:</p>
       <ul style="margin:.3rem 0 .75rem 1.2rem; font-size:.85rem; line-height:1.7">
         <li><strong>Ficha</strong> — nome, morada, código postal, localidade, e-mail, contactos e observações. <strong>Podes editar e guardar, seja de quem for o cliente.</strong> Fica registado quem mudou o quê e quando.</li>
-        <li><strong>Fidelizações</strong> — o histórico todo de contratos daquele cliente. As substituídas aparecem esbatidas: ver o que ele já teve é metade da conversa de renovação.</li>
+        <li><strong>Fidelizações</strong> — o histórico todo de contratos daquele cliente. As substituídas aparecem esbatidas: ver o que ele já teve é metade da conversa de renovação. <strong>Clica numa linha</strong> para ver o negócio por trás dela: quem o fez, por que canal, o Nº RC, as datas.</li>
         <li><strong>RCPP</strong> — as renovações dele, as de agora e as passadas.</li>
       </ul>
+      <h3>A linha vermelha</h3>
+      <p style="font-size:.85rem">Uma linha a <strong>vermelho, "terminado"</strong>, quer dizer:
+        <em>este contrato chegou ao fim e o sistema não encontrou nenhum que o substituísse</em>.
+        Na maioria dos casos está certo — o cliente deixou mesmo cair aquele serviço.</p>
+      <p style="font-size:.85rem">Mas pode ser falso alarme nas linhas antigas que vieram do PHC
+        <strong>sem número de serviço</strong>: sem ele, o sistema não tem como ligar a velha à nova.
+        Se vires uma a vermelho que tu sabes que foi renovada, <strong>diz à coordenação</strong> —
+        há como corrigir. Daqui em diante não volta a acontecer: o fecho passou a ligar as linhas
+        uma a uma, no momento em que se sabe.</p>
       <div class="alerta alerta-aviso">⚠️ <strong>A morada não veio do PHC</strong> — a exportação do dossier não a trouxe. Aproveita cada atendimento para a escrever. Vale o mesmo para o e-mail: quase nenhum cliente tem.</div>
       <h3>As observações são confidenciais</h3>
       <p style="font-size:.85rem">O campo de observações fica <strong>tapado</strong>, mesmo para ti.
@@ -1100,6 +1136,20 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
         <li><strong>Reatribuir</strong> — passa os RCPP <strong>abertos</strong> de um cliente para outro assistente. Os já fechados e perdidos ficam com quem os fez, e os contratos nunca mudam de dono. O mesmo botão existe na ficha do cliente.</li>
         <li><strong>Anular</strong> — desfaz um fecho ou uma perda. O projeto volta à mesa de quem o tinha e, se o fecho criou um contrato nesta aplicação, esse contrato é apagado.</li>
       </ul>
+      <h3>Corrigir um negócio já gravado</h3>
+      <p style="font-size:.85rem">Na ficha do cliente, separador <strong>Fidelizações</strong>, clica
+        numa linha e aparecem dois botões só para vocês:</p>
+      <ul style="margin:.3rem 0 .75rem 1.2rem; font-size:.85rem; line-height:1.7">
+        <li><strong>Editar…</strong> — corrige o <strong>Nº RC</strong> e o <strong>canal</strong>.
+          Altera o documento inteiro, não só aquela linha, porque esses dois dados são do contrato e
+          são iguais em todas as linhas dele.</li>
+        <li><strong>Corrigir o assistente…</strong> — põe o negócio em nome de quem o fez mesmo.</li>
+      </ul>
+      <div class="alerta alerta-aviso">⚠️ Os registos feitos <strong>até 4 de dezembro de 2026</strong>
+        têm o Nº RC gravado todo em maiúsculas: a aplicação convertia-o, e isso impede que ele seja
+        encontrado nos sistemas da Vodafone. Está corrigido daqui em diante, mas os antigos têm de ser
+        arranjados um a um, por este botão. Não há como adivinhar o que lá estava escrito.</div>
+      <p style="font-size:.85rem">Fica sempre guardado o valor anterior, quem alterou e quando.</p>
       <div class="alerta alerta-ok">A anulação nunca toca em contratos importados do PHC — só apaga o que foi criado aqui, por aquele fecho. É seguro usar.</div>
       <h3>Quando alguém sai da empresa</h3>
       <p style="font-size:.85rem">O botão <strong>"Passar os RCPP de um assistente para outro…"</strong>,
