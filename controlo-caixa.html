@@ -5202,6 +5202,84 @@ const RCPP_NATUREZA_NOME = {
   fixo: 'Fixo', outro: 'Outro',
 };
 
+// Editar um negócio já gravado (2026-12-04).
+//
+// Veio do Nº RC: a aplicação punha-o em maiúsculas, e o RC distingue
+// maiúsculas de minúsculas — é por ele que se procura o contrato nos
+// sistemas da Vodafone. O defeito está corrigido, mas os registos feitos
+// até hoje ficaram estragados e não havia por onde os arranjar.
+//
+// Edita o DOCUMENTO, não a linha: o RC e o canal são do contrato e são
+// iguais em todas as linhas dele.
+function rcppEditarNegocio(id) {
+  const caixa = document.getElementById('rcpp-corrigir');
+  if (!caixa) return;
+  if (caixa.dataset.modo === 'editar') { caixa.innerHTML = ''; caixa.dataset.modo = ''; return; }
+
+  const r = RCPP.fichas[RCPP.clienteAberto];
+  const l = (r && r.contratos || []).find(x => String(x.id) === String(id));
+  // A marca do modo fica para DEPOIS de saber que há o que mostrar. Posta
+  // antes, uma desistência aqui deixava o painel vazio mas marcado como
+  // aberto — e o clique seguinte fechava-o em vez de o abrir.
+  if (!l) return;
+  caixa.dataset.modo = 'editar';
+  const irmas = (r.contratos || []).filter(x => x.doc && x.doc === l.doc);
+
+  const ops = Object.keys(RCPP_CANAL_NOME || {})
+    .map(k => `<option value="${k}"${k === l.canal ? ' selected' : ''}>${rcppEsc(RCPP_CANAL_NOME[k])}</option>`)
+    .join('');
+
+  caixa.innerHTML = `<div class="rcpp-ro" style="margin-top:.6rem">
+      <div class="rcpp-fl" style="margin-top:0">Editar o negócio</div>
+      <div class="rcpp-acc" style="margin-top:0">
+        <label class="rcpp-nota">Nº RC</label>
+        <input class="form-input" style="max-width:180px" type="text" id="rcpp-ed-nrc"
+               value="${rcppEsc(l.nrc || '')}" spellcheck="false" autocapitalize="off" autocorrect="off">
+        <label class="rcpp-nota">Canal</label>
+        <select class="form-input" style="max-width:260px" id="rcpp-ed-canal">${ops}</select>
+        <button class="rcpp-b forte" onclick="rcppEditarAplicar('${rcppEsc(id)}')">Gravar</button>
+        <button class="rcpp-b" onclick="rcppEditarNegocio('${rcppEsc(id)}')">Cancelar</button>
+      </div>
+      <div class="rcpp-nota" style="margin-top:.4rem">
+        O <strong>Nº RC respeita maiúsculas e minúsculas</strong> — escreve-o tal como está no contrato
+        da Vodafone, que é por ele que lá se procura.
+        ${irmas.length > 1 ? `Esta alteração aplica-se às <strong>${irmas.length} linhas</strong>
+          do documento ${rcppEsc(l.doc)}, porque o RC e o canal são do contrato inteiro.` : ''}
+        Fica registado o que lá estava antes e quem alterou.
+      </div>
+      <div id="rcpp-ed-res"></div>
+    </div>`;
+  const campo = document.getElementById('rcpp-ed-nrc');
+  if (campo) { campo.focus(); campo.select(); }
+}
+
+async function rcppEditarAplicar(id) {
+  const nrc = ((document.getElementById('rcpp-ed-nrc') || {}).value || '').trim();
+  const canal = (document.getElementById('rcpp-ed-canal') || {}).value || '';
+  const res = document.getElementById('rcpp-ed-res');
+  if (!nrc) { alert('O Nº RC não pode ficar vazio.'); return; }
+  if (res) res.innerHTML = '<span class="spinner"></span>A gravar…';
+
+  const r = await chamarApi({ acao: 'editarNegocioRcpp', id, nrc, canal });
+  if (!r.ok) {
+    if (res) res.innerHTML = `<div class="alerta alerta-erro">${rcppEsc(r.erro || 'Erro.')}</div>`;
+    return;
+  }
+  if (!r.alterados) {
+    if (res) res.innerHTML = `<div class="rcpp-nota" style="margin-top:.4rem">${rcppEsc(r.aviso || 'Nada mudou.')}</div>`;
+    return;
+  }
+  // Recarrega a ficha: o painel mostra valores vindos dela, e deixá-lo a
+  // mostrar os antigos era convidar a gravar duas vezes.
+  const caixa = document.getElementById('rcpp-corrigir');
+  if (caixa) { caixa.innerHTML = ''; caixa.dataset.modo = ''; }
+  const neg = document.getElementById('rcpp-negocio');
+  if (neg) { neg.innerHTML = ''; neg.dataset.aberto = ''; }
+  delete RCPP.fichas[RCPP.clienteAberto];
+  await rcppAbrirCliente(RCPP.clienteAberto);
+  alert(`Gravado em ${r.alterados} linha(s).`);
+}
+
 // Corrigir o assistente de um contrato já gravado (2026-11-30).
 //
 // Não é reatribuir. Reatribuir passa trabalho de uma pessoa para outra e
@@ -5211,7 +5289,10 @@ const RCPP_NATUREZA_NOME = {
 async function rcppCorrigirQuem(id) {
   const caixa = document.getElementById('rcpp-corrigir');
   if (!caixa) return;
-  if (caixa.innerHTML) { caixa.innerHTML = ''; return; }
+  if (caixa.innerHTML && caixa.dataset.modo === 'corrigir') {
+    caixa.innerHTML = ''; caixa.dataset.modo = ''; return;
+  }
+  caixa.dataset.modo = 'corrigir';
 
   const r = RCPP.fichas[RCPP.clienteAberto];
   const l = (r && r.contratos || []).find(x => String(x.id) === String(id));
@@ -5332,7 +5413,8 @@ function rcppVerNegocio(id) {
         serviço. É identificada por NIF + família, o que é menos seguro: pode não detectar que foi
         substituída por outra.</div>` : ''}
       <div class="rcpp-acc" style="margin-top:.6rem">
-        ${rcppGestao() ? `<button class="rcpp-b" onclick="rcppCorrigirQuem('${rcppEsc(id)}')">Corrigir o assistente…</button>` : ''}
+        ${rcppGestao() ? `<button class="rcpp-b" onclick="rcppEditarNegocio('${rcppEsc(id)}')">Editar…</button>
+        <button class="rcpp-b" onclick="rcppCorrigirQuem('${rcppEsc(id)}')">Corrigir o assistente…</button>` : ''}
         <button class="rcpp-b" onclick="rcppVerNegocio('${rcppEsc(id)}')">Fechar</button>
       </div>
       <div id="rcpp-corrigir"></div>
