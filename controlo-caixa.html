@@ -4769,12 +4769,15 @@ function rcppPainel(id, tipo) {
         <button class="rcpp-b ok" onclick="rcppFechar('${id}', this)">Registar e fechar</button>
       </div>
       <div id="rcpp-lem-${id}"></div>
-      <div class="rcpp-nota" style="margin-top:.4rem">Um 4P com dois móveis são três linhas.
+      <div class="rcpp-nota" style="margin-top:.4rem">Cada fila é uma linha do contrato que está a acabar,
+        já preenchida. Ajusta o produto e o nº de serviço, ou diz na caixa da esquerda o que lhe aconteceu
+        se o cliente não a renovou. <strong>Nenhuma pode ficar sem resposta.</strong> O botão <em>+ Linha</em>
+        é para serviços novos, que não substituem nada.
         A percentagem ao lado de cada canal é o que <em>esta</em> renovação vale por aí — só tu sabes por onde foi.
         O <strong>Nº RC</strong> é o que liga este registo ao contrato na Vodafone: sem ele, conferir a comissão
         depois obriga a procurar pelo nome e pela data. O sistema calcula o fim da permanência e abre sozinho a
         próxima renovação.</div>`;
-    rcppLinhaMais(id);
+    rcppSemearLinhas(id, (p && p.linhas) || []);
     rcppLembretes(id, reguaDoFecho);
   }
 }
@@ -4805,9 +4808,54 @@ function rcppLinhaHtml(prefixo, primeira) {
   const ops = RCPP_PERMANENCIAS.map(m => `<option value="${m}"${m === 24 ? ' selected' : ''}>${m} meses</option>`).join('');
   return `<select class="form-input ${prefixo}-r" style="max-width:210px">${rcppOpcoesRef()}</select>
     <input class="form-input ${prefixo}-p" style="flex:1;min-width:140px" type="text" placeholder="Produto, como está na venda *">
-    <input class="form-input ${prefixo}-s" style="max-width:150px" type="text" placeholder="Nº de serviço">
+    <input class="form-input ${prefixo}-s" style="max-width:150px" type="text" placeholder="Nº de serviço *">
     <select class="form-input ${prefixo}-m" style="max-width:120px">${ops}</select>
     ${primeira ? '' : '<button class="rcpp-b" onclick="this.parentNode.remove()">✕</button>'}`;
+}
+
+// ── A linha que renova uma linha do contrato antigo (2026-12-04) ────────
+//
+// O formulário começava em branco e o assistente copiava à mão o que tinha
+// à frente no ecrã. A ligação entre o que acabava e o que começava — que
+// ele sabia, naquele segundo — era deitada fora, e depois púnhamos um
+// processo em lote a adivinhá-la por chaves.
+//
+// Agora cada linha antiga tem a sua fila, já preenchida, e o assistente
+// diz o que lhe aconteceu. Nenhuma pode ficar sem resposta.
+function rcppLinhaVelhaHtml(prefixo, v, i) {
+  const ops = RCPP_PERMANENCIAS.map(m => `<option value="${m}"${m === 24 ? ' selected' : ''}>${m} meses</option>`).join('');
+  const dest = Object.keys(RCPP_DESTINO).map(k =>
+    `<option value="${k}">${rcppEsc(RCPP_DESTINO[k])}</option>`).join('');
+  return `<div class="rcpp-nota" style="width:100%;margin-bottom:.15rem">
+      ${rcppEsc(v.produto || '(sem produto)')} · ${rcppEsc(v.servico || 'sem nº')}
+      · acaba ${rcppData(v.fim)}
+    </div>
+    <select class="form-input ${prefixo}-d" style="max-width:230px"
+            onchange="rcppDestinoMudou(this)">
+      <option value="">Renovou</option>${dest}</select>
+    <span class="${prefixo}-nova" style="display:contents">
+      <select class="form-input ${prefixo}-r" style="max-width:190px">${rcppOpcoesRef()}</select>
+      <input class="form-input ${prefixo}-p" style="flex:1;min-width:130px" type="text"
+             placeholder="Produto novo *" value="${rcppEsc(v.produto || '')}">
+      <input class="form-input ${prefixo}-s" style="max-width:150px" type="text"
+             placeholder="Nº de serviço *" value="${rcppEsc(v.servico || '')}"
+             spellcheck="false" autocapitalize="off">
+      <select class="form-input ${prefixo}-m" style="max-width:115px">${ops}</select>
+    </span>
+    <input class="form-input ${prefixo}-n" style="flex:1;min-width:130px;display:none"
+           type="text" placeholder="Nota (opcional)">`;
+}
+
+// Mostrar os campos do contrato novo só enquanto a linha for uma renovação.
+// Pedir produto e permanência de uma linha que o cliente anulou é pedir
+// que se invente qualquer coisa para o formulário deixar passar.
+function rcppDestinoMudou(sel) {
+  const fila = sel.parentNode;
+  const renova = !sel.value;
+  const nova = fila.querySelector('.rcppl-nova');
+  const nota = fila.querySelector('.rcppl-n');
+  if (nova) nova.style.display = renova ? 'contents' : 'none';
+  if (nota) nota.style.display = renova ? 'none' : '';
 }
 
 function rcppLinhaMais(id) {
@@ -4820,22 +4868,58 @@ function rcppLinhaMais(id) {
   c.appendChild(div);
 }
 
+// Uma fila por cada linha do contrato que está a acabar.
+function rcppSemearLinhas(id, velhas) {
+  const c = document.getElementById('rcpp-linhas-' + id);
+  if (!c) return;
+  c.innerHTML = '';
+  (velhas || []).forEach((v, i) => {
+    const div = document.createElement('div');
+    div.className = 'rcpp-acc';
+    div.style.cssText = 'margin-top:.45rem;flex-wrap:wrap';
+    div.dataset.cid = v.contrato_id || '';
+    div.innerHTML = rcppLinhaVelhaHtml('rcppl', v, i);
+    c.appendChild(div);
+  });
+  if (!c.children.length) rcppLinhaMais(id);   // projeto sem linhas: formulário em branco
+}
+
 function rcppLerLinhas(contentorId, prefixo) {
+  return rcppLerFilas(contentorId, prefixo).linhas;
+}
+
+// Devolve as duas coisas: o que foi renovado e o que não foi. Separar aqui
+// evita que o servidor tenha de adivinhar pela ausência de campos.
+function rcppLerFilas(contentorId, prefixo) {
   const c = document.getElementById(contentorId);
-  const out = [];
-  if (!c) return out;
+  const linhas = [], destinos = [], semProduto = [];
+  if (!c) return { linhas, destinos, semProduto };
   for (const div of c.children) {
-    const produto = div.querySelector('.' + prefixo + '-p').value.trim();
-    if (!produto) continue;
+    const cid = div.dataset.cid || '';
+    const selD = div.querySelector('.' + prefixo + '-d');
+    const destino = selD ? selD.value : '';
+
+    if (destino) {
+      const nota = div.querySelector('.' + prefixo + '-n');
+      destinos.push({ contrato_id: cid, destino, nota: nota ? nota.value.trim() : '' });
+      continue;
+    }
+
+    const campoP = div.querySelector('.' + prefixo + '-p');
+    const produto = campoP ? campoP.value.trim() : '';
+    // Uma fila de linha antiga sem produto não se ignora em silêncio: é uma
+    // linha por responder, e o servidor recusaria o fecho sem dizer porquê.
+    if (!produto) { if (cid) semProduto.push(div); continue; }
     const sel = div.querySelector('.' + prefixo + '-r');
-    out.push({
+    linhas.push({
+      contrato_id: cid || undefined,
       produto,
       referencia: sel ? sel.value : '',
       servico: div.querySelector('.' + prefixo + '-s').value.trim(),
       permanencia_meses: Number(div.querySelector('.' + prefixo + '-m').value),
     });
   }
-  return out;
+  return { linhas, destinos, semProduto };
 }
 
 // ── Acções da mesa ─────────────────────────────────────────────────────────
@@ -4899,8 +4983,32 @@ async function rcppPerder(id) {
 }
 
 async function rcppFechar(id, botao) {
-  const linhas = rcppLerLinhas('rcpp-linhas-' + id, 'rcppl');
-  if (!linhas.length) { alert('Indica pelo menos um produto.'); return; }
+  const { linhas, destinos, semProduto } = rcppLerFilas('rcpp-linhas-' + id, 'rcppl');
+
+  // Uma linha antiga deixada em branco é uma pergunta por responder. Antes
+  // era ignorada em silêncio e o fecho seguia sem ela.
+  if (semProduto.length) {
+    alert(`Falta responder a ${semProduto.length} linha(s) do contrato antigo.\n\n` +
+      'Ou escreves o produto com que foi renovada, ou dizes o que lhe aconteceu ' +
+      'na caixa da esquerda.');
+    const campo = semProduto[0].querySelector('.rcppl-p');
+    if (campo) campo.focus();
+    return;
+  }
+  if (!linhas.length && !destinos.length) { alert('Indica pelo menos um produto.'); return; }
+
+  const mantem = destinos.filter(d => d.destino === 'mantem').length;
+  const perdidas = destinos.filter(d => d.destino !== 'mantem').length;
+  if (destinos.length) {
+    const partes = [];
+    if (linhas.length) partes.push(`${linhas.length} renovada(s)`);
+    if (perdidas) partes.push(`${perdidas} não renovada(s)`);
+    if (mantem) partes.push(`${mantem} a manter sem alteração`);
+    const aviso = mantem
+      ? '\n\nO RCPP fica ABERTO com a(s) linha(s) que se mantêm, até alguém as resolver.'
+      : '';
+    if (!confirm(`Vais registar: ${partes.join(', ')}.${aviso}\n\nConfirmas?`)) return;
+  }
   // Pela ordem em que os campos aparecem no ecrã, e igual à do registo
   // novo: quem aprende num sabe usar o outro.
   const nrc = ((document.getElementById('rcpp-nrc-' + id) || {}).value || '').trim();
@@ -4916,8 +5024,15 @@ async function rcppFechar(id, botao) {
   }
   if (botao) { botao.disabled = true; botao.textContent = 'A registar…'; }
   const r = await chamarApi({ acao: 'fecharRcpp', id, canal, nrc,
-    data_inicio: document.getElementById('rcpp-ini-' + id).value, linhas });
-  if (r.ok) alert(`Contrato registado com ${r.linhas} linha(s).\nA permanência termina a ${rcppData(r.data_fim)}.`);
+    data_inicio: document.getElementById('rcpp-ini-' + id).value, linhas, destinos });
+  if (r.ok) {
+    const fim = r.linhas ? `\nA permanência termina a ${rcppData(r.data_fim)}.` : '';
+    const aberto = r.fechado === false
+      ? `\n\nO RCPP fica ABERTO: ${r.por_resolver} linha(s) por resolver.`
+      : '';
+    const wb = r.winback ? '\nFicou marcado win back daqui a 21 meses.' : '';
+    alert(`Contrato registado com ${r.linhas} linha(s).${fim}${aberto}${wb}`);
+  }
   else if (botao) { botao.disabled = false; botao.textContent = 'Registar e fechar'; }
   await rcppDepois(r);
 }
@@ -5187,6 +5302,16 @@ async function rcppGuardarFicha(botao) {
 // próximo só nasce ao 21.º mês. Mas os dados do negócio continuam a ser
 // precisos: o Nº RC para procurar no PHC, quem o fez, em que canal, de que
 // projeto veio. Estavam gravados e não havia por onde lá chegar.
+// O que pode ter acontecido a uma linha que o cliente não renova.
+// Tem de ser igual ao DESTINO_LINHA do servidor — se divergirem, o ecrã
+// oferece escolhas que o servidor recusa.
+const RCPP_DESTINO = {
+  anulado: 'Cliente anulou',
+  concorrencia: 'Foi para a concorrência',
+  renovou_fora: 'Já renovou noutro sítio',
+  mantem: 'Mantém-se sem alteração',
+};
+
 const RCPP_CANAL_NOME = {
   nba: 'NBA', nba_oferta_publica: 'NBA — oferta pública aceite',
   app_retencao: 'App Retenção', nenhum: 'Fora de NBA e da App',
