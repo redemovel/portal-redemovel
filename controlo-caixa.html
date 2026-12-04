@@ -325,6 +325,14 @@
              font-size:.88rem; font-weight:600; color:var(--text-muted); cursor:pointer; }
   .rcpp-sb:hover { background:var(--off-white); }
   .rcpp-sb.ativa { background:var(--teal); color:#fff; }
+  /* Contador no botão. O Win Back só é visto se alguém se lembrar de lá ir,
+     e ninguém se lembra meses depois — o número tem de vir ter com a pessoa. */
+  .rcpp-cnt { display:inline-block; min-width:1.15rem; margin-left:.4rem; padding:0 .33rem;
+              border-radius:999px; font-size:.74rem; font-weight:700; line-height:1.35rem;
+              text-align:center; background:var(--gray-light); color:var(--text); vertical-align:middle; }
+  .rcpp-sb.ativa .rcpp-cnt { background:rgba(255,255,255,.28); color:#fff; }
+  .rcpp-cnt.atencao { background:#c0392b; color:#fff; }
+  .rcpp-sb.ativa .rcpp-cnt.atencao { background:#fff; color:#c0392b; }
 
   .rcpp-barra { display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; margin-bottom:1rem; }
   .rcpp-q { flex:1; min-width:240px; padding:.55rem .8rem; border:1px solid var(--gray-light);
@@ -4651,6 +4659,27 @@ function rcppAba(nome) {
   if (nome === 'listagem') rcppListagemAbrir();
 }
 
+// Os números nos botões. Vêm com a mesa, da mesma consulta — não custam
+// uma leitura a mais. Só se mostram quando há alguma coisa: um "0" ao lado
+// do nome é ruído, e ruído deixa de se ver ao fim de dois dias.
+function rcppContadores(c) {
+  if (!c) return;
+  const por = (aba, n, atencao) => {
+    const b = document.querySelector(`.rcpp-sb[data-rcpp="${aba}"]`);
+    if (!b) return;
+    const velho = b.querySelector('.rcpp-cnt');
+    if (velho) velho.remove();
+    if (!n) return;
+    const s = document.createElement('span');
+    s.className = 'rcpp-cnt' + (atencao ? ' atencao' : '');
+    s.textContent = n > 99 ? '99+' : String(n);
+    s.title = atencao ? `${n} com prazo ultrapassado` : `${n} por tratar`;
+    b.appendChild(s);
+  };
+  por('negocios', c.negocios, c.em_atraso > 0);
+  por('winback', c.winback, c.winback > 0);
+}
+
 // ═══ Realizados — o que já foi feito (2026-12-04) ══════════════════════════
 //
 // A janela de datas vem fechada no mês corrente mais o anterior, e é o
@@ -4876,6 +4905,7 @@ async function rcppCarregarMesa() {
     return;
   }
   RCPP.mesa = r;
+  rcppContadores(r.contadores);
   if (r.pode_ver_outros && !RCPP.assistentes) {
     const a = await chamarApi({ acao: 'assistentesRcpp' });
     if (a.ok) RCPP.assistentes = a.assistentes;
