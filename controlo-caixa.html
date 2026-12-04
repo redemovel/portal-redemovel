@@ -1137,7 +1137,11 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
         <li><strong>Assistente</strong> — só para Master e Coordenador. Um assistente vê o que fez.</li>
         <li><strong>Loja</strong> e <strong>origem</strong> — a origem separa o que foi feito nesta
           aplicação do que veio importado do PHC.</li>
-        <li><strong>Exportar</strong> — grava o que está no ecrã num ficheiro para o Excel.</li>
+        <li><strong>Exportar</strong> — só o Master. Grava o que está no ecrã num ficheiro para o
+          Excel. Um ficheiro com a carteira toda sai do ecrã e deixa de ter dono.</li>
+        <li><strong>Clica numa linha</strong> para abrir esse negócio na ficha do cliente, onde
+          está tudo o que lá foi gravado — e, para Master e Coordenador, os botões de corrigir o
+          Nº RC, o canal e o assistente.</li>
       </ul>
       <p style="font-size:.85rem">Em cima ficam os totais, e três quadros: por assistente, por loja
         e por canal. Cada linha da tabela é um <strong>negócio</strong> (um documento), não uma
@@ -1294,7 +1298,7 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
             <option value="phc">Importados do PHC</option>
           </select>
           <button class="rcpp-b forte" onclick="rcppListagemCarregar()">Ver</button>
-          <button class="rcpp-b" onclick="rcppListagemCsv()">Exportar</button>
+          <button class="rcpp-b" id="rcpp-lst-csv" onclick="rcppListagemCsv()" hidden>Exportar</button>
         </div>
         <div class="rcpp-kpis" id="rcpp-lst-kpis"></div>
         <div id="rcpp-lst-res"><p class="rodape-nota">Escolhe o período e carrega em <strong>Ver</strong>.</p></div>
@@ -4658,6 +4662,12 @@ function rcppListagemAbrir() {
   if (de && !de.value) de.value = rcppPrimeiroDiaMesAnterior();
   if (ate && !ate.value) ate.value = rcppHoje();
 
+  // Exportar é só do Master. Um ficheiro com a carteira toda sai do ecrã e
+  // deixa de ter dono — e a coordenação já tem aqui tudo o que precisa de
+  // ver. Pedido do Ricardo, 04/12.
+  const csv = document.getElementById('rcpp-lst-csv');
+  if (csv) csv.hidden = !ehMaster();
+
   if (!RCPP.listagem) rcppListagemCarregar();
 }
 
@@ -4727,7 +4737,9 @@ async function rcppListagemCarregar() {
         <th style="text-align:right">linhas</th></tr></thead><tbody>${linhas}</tbody></table></div>`;
   };
 
-  const linhas = r.lista.map(d => `<tr>
+  const linhas = r.lista.map(d => `<tr class="rcpp-clicavel"
+      onclick="rcppListagemAbrirNegocio('${rcppEsc(d.cliente_nif || '')}', '${rcppEsc((d.ids || [])[0] || '')}')"
+      title="Abrir o negócio na ficha do cliente">
       <td>${rcppData(d.data_inicio)}</td>
       <td>${rcppEsc(d.cliente_nome || d.cliente_nif || '—')}
         <div class="rcpp-nota">${rcppEsc(d.cliente_nif || '')}</div></td>
@@ -4738,6 +4750,7 @@ async function rcppListagemCarregar() {
       <td style="text-align:right">${d.n_linhas}</td>
       <td class="rcpp-nota">${rcppEsc(d.produtos.join(' · ').slice(0, 90))}</td>
       <td class="rcpp-nota">${d.origem === 'app' ? 'aqui' : 'PHC'}</td>
+      <td class="rcpp-nota">abrir →</td>
     </tr>`).join('');
 
   el.innerHTML = `
@@ -4749,8 +4762,32 @@ async function rcppListagemCarregar() {
     ${r.truncado ? '<div class="alerta alerta-aviso">⚠️ Há mais do que cabe no ecrã. Aperta o período ou filtra por loja.</div>' : ''}
     <table class="tabela"><thead><tr>
       <th>Início</th><th>Cliente</th><th>Assistente</th><th>Loja</th><th>Nº RC</th>
-      <th>Canal</th><th style="text-align:right">Linhas</th><th>Produtos</th><th>Origem</th>
-    </tr></thead><tbody>${linhas}</tbody></table>`;
+      <th>Canal</th><th style="text-align:right">Linhas</th><th>Produtos</th><th>Origem</th><th></th>
+    </tr></thead><tbody>${linhas}</tbody></table>
+    <p class="rodape-nota" style="margin-top:.4rem">Clica numa linha para abrir o negócio na ficha do
+      cliente — lá vês tudo o que lá está${ehMasterOuCoordenador()
+        ? ', e podes corrigir o Nº RC, o canal ou o assistente' : ''}.</p>`;
+}
+
+// Da listagem para o negócio. Em vez de um painel de detalhe só para aqui,
+// vai-se ao sítio onde ele já vive: a ficha do cliente, separador
+// Fidelizações. É lá que estão os botões de corrigir, e um negócio não
+// deve ter dois ecrãs a mostrá-lo de maneiras diferentes.
+async function rcppListagemAbrirNegocio(nif, contratoId) {
+  if (!nif) { alert('Este negócio não tem NIF de cliente, por isso não tem ficha onde o abrir.'); return; }
+  rcppAba('clientes');
+  await rcppAbrirCliente(nif);
+  if (!RCPP.fichas[nif]) return;          // a ficha não abriu; o erro já apareceu
+  RCPP.clienteTab = 'fidelizacoes';
+  rcppRenderCliente();
+  if (!contratoId) return;
+  // O painel do negócio é desenhado pelo rcppVerNegocio, que precisa da
+  // ficha já montada no ecrã.
+  setTimeout(() => {
+    rcppVerNegocio(contratoId);
+    const el = document.getElementById('rcpp-negocio');
+    if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, 60);
 }
 
 // Exporta o que está no ecrã. Não volta a pedir nada ao servidor: seria
