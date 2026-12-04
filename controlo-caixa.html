@@ -4668,7 +4668,7 @@ async function rcppListagemCarregar() {
 
   const r = await chamarApi({ acao: 'listagemRcpp',
     de: v('rcpp-lst-de'), ate: v('rcpp-lst-ate'),
-    loja: v('rcpp-lst-loja'), username: v('rcpp-lst-quem'), origem: v('rcpp-lst-origem') });
+    loja: v('rcpp-lst-loja'), quemDe: v('rcpp-lst-quem'), origem: v('rcpp-lst-origem') });
 
   if (!r.ok) {
     document.getElementById('rcpp-lst-kpis').innerHTML = '';
