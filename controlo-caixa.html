@@ -1165,13 +1165,21 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
       </ul>
       <h3>Corrigir um negócio já gravado</h3>
       <p style="font-size:.85rem">Na ficha do cliente, separador <strong>Fidelizações</strong>, clica
-        numa linha e aparecem dois botões só para vocês:</p>
+        numa linha:</p>
       <ul style="margin:.3rem 0 .75rem 1.2rem; font-size:.85rem; line-height:1.7">
-        <li><strong>Editar…</strong> — corrige o <strong>Nº RC</strong> e o <strong>canal</strong>.
-          Altera o documento inteiro, não só aquela linha, porque esses dois dados são do contrato e
-          são iguais em todas as linhas dele.</li>
-        <li><strong>Corrigir o assistente…</strong> — põe o negócio em nome de quem o fez mesmo.</li>
+        <li><strong>Editar…</strong> — corrige o <strong>Nº RC</strong>, o <strong>canal</strong>, o
+          <strong>produto</strong> e a <strong>referência</strong>. O Nº RC e o canal mudam no
+          documento inteiro, porque são do contrato; o produto e a referência mudam só naquela
+          linha. <strong>Quem fez o negócio pode corrigi-lo nos primeiros 2 dias</strong>; passado
+          esse prazo, só a coordenação e o Master.</li>
+        <li><strong>Corrigir o assistente…</strong> — põe o negócio em nome de quem o fez mesmo.
+          Só coordenação e Master.</li>
       </ul>
+      <div class="alerta alerta-aviso">⚠️ <strong>O nº de serviço e as datas não se corrigem.</strong>
+        O nº de serviço é o que liga o contrato ao que ele substituiu e ao RUN da Vodafone; mudá-lo
+        partia essas ligações em silêncio. As datas mandam na janela da próxima renovação e no que o
+        negócio vale. Se um deles estiver errado, <strong>anula-se o fecho</strong> e regista-se
+        outra vez como deve ser.</div>
       <div class="alerta alerta-aviso">⚠️ Os registos feitos <strong>até 4 de dezembro de 2026</strong>
         têm o Nº RC gravado todo em maiúsculas: a aplicação convertia-o, e isso impede que ele seja
         encontrado nos sistemas da Vodafone. Está corrigido daqui em diante, mas os antigos têm de ser
@@ -4656,6 +4664,14 @@ function rcppPrimeiroDiaMesAnterior() {
   return d.toISOString().slice(0, 10);
 }
 
+// Numa activação não há renovação, logo não há canal. Deixar a célula
+// vazia fazia parecer esquecimento — não é: é outra coisa.
+function rcppCanalOuAtivacao(chave) {
+  if (chave === 'ativacao') return 'Activação';
+  if (!chave || chave === '(sem)') return '—';
+  return RCPP_CANAL_NOME[chave] || chave;
+}
+
 function rcppListagemAbrir() {
   const de = document.getElementById('rcpp-lst-de');
   const ate = document.getElementById('rcpp-lst-ate');
@@ -4726,10 +4742,10 @@ async function rcppListagemCarregar() {
     return;
   }
 
-  const quadro = (titulo, mapa) => {
+  const quadro = (titulo, mapa, nome) => {
     const linhas = Object.entries(mapa)
       .sort((a, b) => b[1].documentos - a[1].documentos)
-      .map(([k, v]) => `<tr><td>${rcppEsc(k)}</td><td style="text-align:right">${v.documentos}</td>` +
+      .map(([k, v]) => `<tr><td>${rcppEsc(nome ? nome(k) : k)}</td><td style="text-align:right">${v.documentos}</td>` +
                        `<td style="text-align:right">${v.linhas}</td></tr>`).join('');
     return `<div style="flex:1;min-width:210px">
       <div class="rcpp-fl">${titulo}</div>
@@ -4746,7 +4762,7 @@ async function rcppListagemCarregar() {
       <td>${rcppEsc(d.username || '—')}</td>
       <td>${rcppEsc(d.loja || '—')}</td>
       <td>${rcppEsc(d.nrc || '—')}</td>
-      <td>${rcppEsc(RCPP_CANAL_NOME[d.canal] || d.canal || '—')}</td>
+      <td>${rcppEsc(d.tipo === 'ativacao' ? 'Activação' : (RCPP_CANAL_NOME[d.canal] || d.canal || '—'))}</td>
       <td style="text-align:right">${d.n_linhas}</td>
       <td class="rcpp-nota">${rcppEsc(d.produtos.join(' · ').slice(0, 90))}</td>
       <td class="rcpp-nota">${d.origem === 'app' ? 'aqui' : 'PHC'}</td>
@@ -4757,8 +4773,9 @@ async function rcppListagemCarregar() {
     <div class="rcpp-acc" style="align-items:flex-start;gap:1.2rem;flex-wrap:wrap;margin-bottom:.6rem">
       ${quadro('Por assistente', r.por_pessoa)}
       ${quadro('Por loja', r.por_loja)}
-      ${quadro('Por canal', r.por_canal)}
+      ${quadro('Por canal', r.por_canal, rcppCanalOuAtivacao)}
     </div>
+    ${rcppQuadroNatureza(r)}
     ${r.truncado ? '<div class="alerta alerta-aviso">⚠️ Há mais do que cabe no ecrã. Aperta o período ou filtra por loja.</div>' : ''}
     <table class="tabela"><thead><tr>
       <th>Início</th><th>Cliente</th><th>Assistente</th><th>Loja</th><th>Nº RC</th>
@@ -4767,6 +4784,42 @@ async function rcppListagemCarregar() {
     <p class="rodape-nota" style="margin-top:.4rem">Clica numa linha para abrir o negócio na ficha do
       cliente — lá vês tudo o que lá está${ehMasterOuCoordenador()
         ? ', e podes corrigir o Nº RC, o canal ou o assistente' : ''}.</p>`;
+}
+
+// Natureza cruzada com o canal. É esta a leitura que interessa ao
+// negócio: um bundle convergente não vale o mesmo que um móvel isolado, e
+// dentro da mesma natureza o canal muda o que se recebe — com a activação
+// à cabeça, que é a mais valorizada. São contagens, não dinheiro.
+function rcppQuadroNatureza(r) {
+  const nats = Object.entries(r.por_natureza || {})
+    .sort((a, b) => b[1].documentos - a[1].documentos);
+  if (!nats.length) return '';
+  const cols = r.colunas_canal || [];
+
+  const cab = cols.map(c => `<th style="text-align:right">${rcppEsc(rcppCanalOuAtivacao(c))}</th>`).join('');
+  const linhas = nats.map(([nat, v]) => {
+    const celulas = cols.map(c => {
+      const x = v.por_canal[c];
+      return `<td style="text-align:right">${x ? x.documentos : '·'}</td>`;
+    }).join('');
+    return `<tr><td>${rcppEsc(RCPP_NATUREZA_NOME[nat] || nat)}</td>${celulas}` +
+           `<td style="text-align:right"><strong>${v.documentos}</strong></td></tr>`;
+  }).join('');
+
+  const totais = cols.map(c => {
+    const n = nats.reduce((s, [, v]) => s + ((v.por_canal[c] || {}).documentos || 0), 0);
+    return `<td style="text-align:right"><strong>${n}</strong></td>`;
+  }).join('');
+
+  return `<div style="margin-bottom:.8rem">
+    <div class="rcpp-fl">Por natureza e canal</div>
+    <table class="tabela"><thead><tr><th></th>${cab}<th style="text-align:right">total</th></tr></thead>
+      <tbody>${linhas}
+        <tr><td><strong>total</strong></td>${totais}
+          <td style="text-align:right"><strong>${r.documentos}</strong></td></tr></tbody></table>
+    <p class="rodape-nota">Contagem de negócios. A natureza e o canal são o que a Vodafone
+      valoriza de maneira diferente — a activação é a que vale mais.</p>
+  </div>`;
 }
 
 // Da listagem para o negócio. Em vez de um painel de detalhe só para aqui,
@@ -5612,6 +5665,20 @@ const RCPP_NATUREZA_NOME = {
 //
 // Edita o DOCUMENTO, não a linha: o RC e o canal são do contrato e são
 // iguais em todas as linhas dele.
+// Quem fez o negócio corrige-o nos primeiros 2 dias; depois disso é da
+// coordenação. Decisão do Ricardo, 04/12. O servidor volta a verificar o
+// mesmo — isto aqui é só para não mostrar botões que não funcionam.
+const RCPP_EDITAR_DIAS = 2;
+
+function rcppPodeEditarNegocio(l) {
+  if (rcppGestao()) return true;
+  if (!l || !SESSAO) return false;
+  const meu = l.username === SESSAO.username || l.criado_por === SESSAO.username;
+  if (!meu || !l.criado_em) return false;
+  const dias = Math.floor((Date.now() - new Date(l.criado_em).getTime()) / 86400000);
+  return dias <= RCPP_EDITAR_DIAS;
+}
+
 function rcppEditarNegocio(id) {
   const caixa = document.getElementById('rcpp-corrigir');
   if (!caixa) return;
@@ -5638,8 +5705,22 @@ function rcppEditarNegocio(id) {
                value="${rcppEsc(l.nrc || '')}" spellcheck="false" autocapitalize="off" autocorrect="off">
         <label class="rcpp-nota">Canal</label>
         <select class="form-input" style="max-width:260px" id="rcpp-ed-canal">${ops}</select>
+      </div>
+      <div class="rcpp-acc">
+        <label class="rcpp-nota">Produto</label>
+        <input class="form-input" style="flex:1;min-width:180px" type="text" id="rcpp-ed-produto"
+               value="${rcppEsc(l.produto || '')}">
+        <label class="rcpp-nota">Referência</label>
+        <select class="form-input" style="max-width:200px" id="rcpp-ed-ref">${rcppOpcoesRef(l.referencia)}</select>
         <button class="rcpp-b forte" onclick="rcppEditarAplicar('${rcppEsc(id)}')">Gravar</button>
         <button class="rcpp-b" onclick="rcppEditarNegocio('${rcppEsc(id)}')">Cancelar</button>
+      </div>
+      <div class="alerta alerta-aviso" style="margin-top:.5rem">
+        ⚠️ <strong>O nº de serviço e as datas não se corrigem aqui.</strong> O nº de serviço é o que
+        liga este contrato ao que ele substituiu e ao RUN da Vodafone; mudá-lo partia essas ligações
+        em silêncio. As datas mandam na janela da próxima renovação e no que o negócio vale.
+        Se algum deles estiver errado, <strong>anula-se o negócio</strong> em
+        🔄 RCPP → Coordenação → <em>Anular o fecho</em>, e regista-se outra vez como deve ser.
       </div>
       <div class="rcpp-nota" style="margin-top:.4rem">
         O <strong>Nº RC respeita maiúsculas e minúsculas</strong> — escreve-o tal como está no contrato
@@ -5661,7 +5742,9 @@ async function rcppEditarAplicar(id) {
   if (!nrc) { alert('O Nº RC não pode ficar vazio.'); return; }
   if (res) res.innerHTML = '<span class="spinner"></span>A gravar…';
 
-  const r = await chamarApi({ acao: 'editarNegocioRcpp', id, nrc, canal });
+  const produto = ((document.getElementById('rcpp-ed-produto') || {}).value || '').trim();
+  const referencia = (document.getElementById('rcpp-ed-ref') || {}).value || '';
+  const r = await chamarApi({ acao: 'editarNegocioRcpp', id, nrc, canal, produto, referencia });
   if (!r.ok) {
     if (res) res.innerHTML = `<div class="alerta alerta-erro">${rcppEsc(r.erro || 'Erro.')}</div>`;
     return;
@@ -5814,8 +5897,8 @@ function rcppVerNegocio(id) {
         serviço. É identificada por NIF + família, o que é menos seguro: pode não detectar que foi
         substituída por outra.</div>` : ''}
       <div class="rcpp-acc" style="margin-top:.6rem">
-        ${rcppGestao() ? `<button class="rcpp-b" onclick="rcppEditarNegocio('${rcppEsc(id)}')">Editar…</button>
-        <button class="rcpp-b" onclick="rcppCorrigirQuem('${rcppEsc(id)}')">Corrigir o assistente…</button>` : ''}
+        ${rcppPodeEditarNegocio(l) ? `<button class="rcpp-b" onclick="rcppEditarNegocio('${rcppEsc(id)}')">Editar…</button>` : ''}
+        ${rcppGestao() ? `<button class="rcpp-b" onclick="rcppCorrigirQuem('${rcppEsc(id)}')">Corrigir o assistente…</button>` : ''}
         <button class="rcpp-b" onclick="rcppVerNegocio('${rcppEsc(id)}')">Fechar</button>
       </div>
       <div id="rcpp-corrigir"></div>
