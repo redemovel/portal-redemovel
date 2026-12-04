@@ -800,6 +800,7 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
             <li><a href="#manual-rcpp-clientes">👤 Clientes — procurar e a ficha</a></li>
             <li><a href="#manual-rcpp-winback">↩️ Win Back</a></li>
             <li><a href="#manual-rcpp-registo">➕ Registo novo</a></li>
+            <li><a href="#manual-rcpp-listagem">📑 Realizados</a></li>
             <li><a href="#manual-rcpp-coord">🔄 Coordenação</a></li>
           </ul>
         </li>
@@ -1127,6 +1128,28 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
       <p style="font-size:.85rem">Carrega em <strong>Registar venda</strong> uma só vez e espera. O sistema diz-te quando a permanência termina e quando abre a janela da renovação.</p>
     </div>
 
+    <div class="cartao" id="manual-rcpp-listagem">
+      <h2>📑 Realizados</h2>
+      <p>O que já foi feito. A mesa só mostra o que está <em>por</em> fazer — assim que um negócio
+        fecha, sai de lá. É aqui que se vê o que a equipa renegociou.</p>
+      <ul style="margin:.3rem 0 .75rem 1.2rem; font-size:.85rem; line-height:1.7">
+        <li><strong>Período</strong> — abre no mês corrente mais o anterior. Podes mudar.</li>
+        <li><strong>Assistente</strong> — só para Master e Coordenador. Um assistente vê o que fez.</li>
+        <li><strong>Loja</strong> e <strong>origem</strong> — a origem separa o que foi feito nesta
+          aplicação do que veio importado do PHC.</li>
+        <li><strong>Exportar</strong> — grava o que está no ecrã num ficheiro para o Excel.</li>
+      </ul>
+      <p style="font-size:.85rem">Em cima ficam os totais, e três quadros: por assistente, por loja
+        e por canal. Cada linha da tabela é um <strong>negócio</strong> (um documento), não uma
+        linha de contrato — a coluna <em>Linhas</em> diz quantos serviços levou.</p>
+      <div class="alerta alerta-aviso">⚠️ <strong>Porque é que o período é obrigatório.</strong>
+        Mostrar tudo de uma vez obrigava a ler os 13 740 contratos a cada abertura do separador,
+        e isso paga-se. Com dois meses lê-se uma fracção disso. Se precisares de um ano inteiro,
+        tira-o por partes e junta no Excel — ou filtra por loja.</div>
+      <p style="font-size:.85rem">O período conta pela <strong>data de início</strong> do contrato,
+        não pela data em que foi registado.</p>
+    </div>
+
     <div class="cartao" id="manual-rcpp-coord">
       <h2>🔄 Coordenação <span class="rodape-nota">(só Master e Coordenador)</span></h2>
       <p>Os contratos que saíram da mesa do assistente — por terem passado a um mês do fim sem fecho, ou porque o negócio se perdeu.</p>
@@ -1244,7 +1267,38 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
       <button class="rcpp-sb" data-rcpp="clientes" onclick="rcppAba('clientes')">👤 Clientes</button>
       <button class="rcpp-sb" data-rcpp="winback" onclick="rcppAba('winback')">↩️ Win Back</button>
       <button class="rcpp-sb" data-rcpp="registo" onclick="rcppAba('registo')">➕ Registo novo</button>
+      <button class="rcpp-sb" data-rcpp="listagem" onclick="rcppAba('listagem')">📑 Realizados</button>
       <button class="rcpp-sb" data-rcpp="coordenacao" onclick="rcppAba('coordenacao')" hidden>🔄 Coordenação</button>
+    </div>
+
+    <!-- ── Realizados: o que já foi feito (2026-12-04) ──
+         A mesa mostra uma pessoa de cada vez e só o que está aberto. Fechado
+         o negócio, desaparecia de todos os ecrãs. Aqui vê-se o que a equipa
+         fez, com totais e exportação.
+
+         A janela de datas é obrigatória e vem fechada no mês corrente mais
+         o anterior: ler a colecção inteira são 13 740 leituras de cada vez
+         que alguém abre o separador. -->
+    <div class="rcpp-secao" id="rcpp-listagem" hidden>
+      <div class="cartao">
+        <div class="rcpp-acc" style="flex-wrap:wrap">
+          <label class="rcpp-nota">De</label>
+          <input class="form-input" style="max-width:155px" type="date" id="rcpp-lst-de">
+          <label class="rcpp-nota">a</label>
+          <input class="form-input" style="max-width:155px" type="date" id="rcpp-lst-ate">
+          <select class="form-input" style="max-width:190px" id="rcpp-lst-quem" hidden></select>
+          <select class="form-input" style="max-width:140px" id="rcpp-lst-loja"></select>
+          <select class="form-input" style="max-width:170px" id="rcpp-lst-origem">
+            <option value="">Todas as origens</option>
+            <option value="app">Feitos nesta aplicação</option>
+            <option value="phc">Importados do PHC</option>
+          </select>
+          <button class="rcpp-b forte" onclick="rcppListagemCarregar()">Ver</button>
+          <button class="rcpp-b" onclick="rcppListagemCsv()">Exportar</button>
+        </div>
+        <div class="rcpp-kpis" id="rcpp-lst-kpis"></div>
+        <div id="rcpp-lst-res"><p class="rodape-nota">Escolhe o período e carrega em <strong>Ver</strong>.</p></div>
+      </div>
     </div>
 
     <!-- ── Negócios: a mesa de quem está a trabalhar ── -->
@@ -4582,6 +4636,141 @@ function rcppAba(nome) {
   if (nome === 'coordenacao' && !RCPP.coord) rcppCarregarCoordenacao();
   if (nome === 'winback') rcppCarregarWinbacks();
   if (nome === 'clientes') { const q = document.getElementById('rcpp-q'); if (q) q.focus(); }
+  if (nome === 'listagem') rcppListagemAbrir();
+}
+
+// ═══ Realizados — o que já foi feito (2026-12-04) ══════════════════════════
+//
+// A janela de datas vem fechada no mês corrente mais o anterior, e é o
+// servidor que a impõe. Não é arrumação: ler a colecção dos contratos
+// inteira são 13 740 leituras por cada abertura do separador.
+
+function rcppPrimeiroDiaMesAnterior() {
+  const d = new Date();
+  d.setDate(1);
+  d.setMonth(d.getMonth() - 1);
+  return d.toISOString().slice(0, 10);
+}
+
+function rcppListagemAbrir() {
+  const de = document.getElementById('rcpp-lst-de');
+  const ate = document.getElementById('rcpp-lst-ate');
+  if (de && !de.value) de.value = rcppPrimeiroDiaMesAnterior();
+  if (ate && !ate.value) ate.value = rcppHoje();
+
+  if (!RCPP.listagem) rcppListagemCarregar();
+}
+
+async function rcppListagemCarregar() {
+  const el = document.getElementById('rcpp-lst-res');
+  el.innerHTML = '<span class="spinner"></span>A carregar…';
+  const v = id => (document.getElementById(id) || {}).value || '';
+
+  const r = await chamarApi({ acao: 'listagemRcpp',
+    de: v('rcpp-lst-de'), ate: v('rcpp-lst-ate'),
+    loja: v('rcpp-lst-loja'), username: v('rcpp-lst-quem'), origem: v('rcpp-lst-origem') });
+
+  if (!r.ok) {
+    document.getElementById('rcpp-lst-kpis').innerHTML = '';
+    el.innerHTML = `<div class="alerta alerta-erro">${rcppEsc(r.erro || 'Erro.')}</div>`;
+    return;
+  }
+  RCPP.listagem = r;
+
+  // As lojas vêm na resposta — não se inventam nem se guardam à parte,
+  // para não ficarem desencontradas da lista que o servidor conhece.
+  const loja = document.getElementById('rcpp-lst-loja');
+  if (loja && !loja.options.length) {
+    const escolhida = loja.value;
+    loja.innerHTML = '<option value="">Todas as lojas</option>' +
+      (r.lojas || []).map(l => `<option value="${rcppEsc(l)}">${rcppEsc(l)}</option>`).join('');
+    loja.value = escolhida;
+  }
+
+  // O selector de pessoa só existe para a gestão, e enche-se da mesma
+  // lista que o resto do RCPP usa.
+  const quem = document.getElementById('rcpp-lst-quem');
+  if (quem && r.pode_ver_outros) {
+    quem.hidden = false;
+    if (!quem.options.length) {
+      if (!RCPP.assistentes) {
+        const la = await chamarApi({ acao: 'assistentesRcpp' });
+        if (la.ok) RCPP.assistentes = la.assistentes;
+      }
+      quem.innerHTML = '<option value="">Toda a equipa</option>' +
+        (RCPP.assistentes || []).map(a =>
+          `<option value="${rcppEsc(a.username)}">${rcppEsc(a.nome || a.username)}` +
+          `${a.ativo === false ? ' (saiu)' : ''}</option>`).join('');
+      quem.value = '';
+    }
+  }
+
+  document.getElementById('rcpp-lst-kpis').innerHTML = `
+    <div class="rcpp-kpi"><b>${r.documentos}</b><span>negócios</span></div>
+    <div class="rcpp-kpi"><b>${r.linhas}</b><span>linhas</span></div>
+    <div class="rcpp-kpi"><b>${Object.keys(r.por_pessoa).length}</b><span>assistentes</span></div>
+    <div class="rcpp-kpi"><b>${rcppData(r.de)}</b><span>a ${rcppData(r.ate)}</span></div>`;
+
+  if (!r.documentos) {
+    el.innerHTML = '<p class="rodape-nota">Nenhum negócio neste período com estes filtros.</p>';
+    return;
+  }
+
+  const quadro = (titulo, mapa) => {
+    const linhas = Object.entries(mapa)
+      .sort((a, b) => b[1].documentos - a[1].documentos)
+      .map(([k, v]) => `<tr><td>${rcppEsc(k)}</td><td style="text-align:right">${v.documentos}</td>` +
+                       `<td style="text-align:right">${v.linhas}</td></tr>`).join('');
+    return `<div style="flex:1;min-width:210px">
+      <div class="rcpp-fl">${titulo}</div>
+      <table class="tabela"><thead><tr><th></th><th style="text-align:right">negócios</th>
+        <th style="text-align:right">linhas</th></tr></thead><tbody>${linhas}</tbody></table></div>`;
+  };
+
+  const linhas = r.lista.map(d => `<tr>
+      <td>${rcppData(d.data_inicio)}</td>
+      <td>${rcppEsc(d.cliente_nome || d.cliente_nif || '—')}
+        <div class="rcpp-nota">${rcppEsc(d.cliente_nif || '')}</div></td>
+      <td>${rcppEsc(d.username || '—')}</td>
+      <td>${rcppEsc(d.loja || '—')}</td>
+      <td>${rcppEsc(d.nrc || '—')}</td>
+      <td>${rcppEsc(RCPP_CANAL_NOME[d.canal] || d.canal || '—')}</td>
+      <td style="text-align:right">${d.n_linhas}</td>
+      <td class="rcpp-nota">${rcppEsc(d.produtos.join(' · ').slice(0, 90))}</td>
+      <td class="rcpp-nota">${d.origem === 'app' ? 'aqui' : 'PHC'}</td>
+    </tr>`).join('');
+
+  el.innerHTML = `
+    <div class="rcpp-acc" style="align-items:flex-start;gap:1.2rem;flex-wrap:wrap;margin-bottom:.6rem">
+      ${quadro('Por assistente', r.por_pessoa)}
+      ${quadro('Por loja', r.por_loja)}
+      ${quadro('Por canal', r.por_canal)}
+    </div>
+    ${r.truncado ? '<div class="alerta alerta-aviso">⚠️ Há mais do que cabe no ecrã. Aperta o período ou filtra por loja.</div>' : ''}
+    <table class="tabela"><thead><tr>
+      <th>Início</th><th>Cliente</th><th>Assistente</th><th>Loja</th><th>Nº RC</th>
+      <th>Canal</th><th style="text-align:right">Linhas</th><th>Produtos</th><th>Origem</th>
+    </tr></thead><tbody>${linhas}</tbody></table>`;
+}
+
+// Exporta o que está no ecrã. Não volta a pedir nada ao servidor: seria
+// pagar as leituras duas vezes pelo mesmo.
+function rcppListagemCsv() {
+  const r = RCPP.listagem;
+  if (!r || !r.lista || !r.lista.length) { alert('Não há nada para exportar. Carrega em Ver primeiro.'); return; }
+  const esc = s => `"${String(s == null ? '' : s).replace(/"/g, '""')}"`;
+  const cab = ['Inicio', 'Fim', 'NIF', 'Cliente', 'Assistente', 'Loja', 'NumRC', 'Canal',
+               'Natureza', 'Regua', 'Linhas', 'Produtos', 'Servicos', 'Origem', 'Documento'];
+  const linhas = r.lista.map(d => [d.data_inicio, d.data_fim, d.cliente_nif, d.cliente_nome,
+    d.username, d.loja, d.nrc, RCPP_CANAL_NOME[d.canal] || d.canal, d.natureza_doc, d.regua,
+    d.n_linhas, d.produtos.join(' | '), d.servicos.join(' | '), d.origem, d.doc].map(esc).join(';'));
+  // BOM à cabeça: sem ele o Excel em português abre os acentos trocados.
+  const csv = '\ufeff' + [cab.join(';')].concat(linhas).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = `rcpp-realizados-${r.de}-a-${r.ate}.csv`;
+  document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
 
 // ═══ Negócios — a mesa ═════════════════════════════════════════════════════
