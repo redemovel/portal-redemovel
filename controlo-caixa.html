@@ -4659,6 +4659,13 @@ function rcppAba(nome) {
   if (nome === 'listagem') rcppListagemAbrir();
 }
 
+// 2026-12-07: a lista de assistentes tem duas formas. Sem contagem são 33
+// leituras; com contagem são 777, porque é preciso ler os projetos abertos
+// de toda a equipa para os contar. Só os três ecrãs de entregar carteira a
+// pedem — é lá que a contagem decide quem tem espaço para a receber. Os
+// caches são separados (`assistentes` e `assistentesN`): partilhar um só
+// dava "null abertos" sempre que outro separador pedisse primeiro.
+
 // Os números nos botões. Vêm com a mesa, da mesma consulta — não custam
 // uma leitura a mais. Só se mostram quando há alguma coisa: um "0" ao lado
 // do nome é ruído, e ruído deixa de se ver ao fim de dois dias.
@@ -4919,7 +4926,7 @@ function rcppRenderMesa() {
   let barra = '';
   if (r.pode_ver_outros && RCPP.assistentes) {
     const ops = RCPP.assistentes.map(a =>
-      `<option value="${rcppEsc(a.username)}"${RCPP.como === a.username ? ' selected' : ''}>${rcppEsc(a.username)} (${a.n})</option>`).join('');
+      `<option value="${rcppEsc(a.username)}"${RCPP.como === a.username ? ' selected' : ''}>${rcppEsc(a.username)}</option>`).join('');
     barra = `<label class="form-label" style="margin:0">Mesa de</label>
       <select class="form-input" style="max-width:220px" onchange="rcppVerMesaDe(this.value)">
         <option value="">A minha</option>${ops}</select>
@@ -4946,7 +4953,7 @@ function rcppRenderMesa() {
 }
 
 function rcppVerMesaDe(v) {
-  RCPP.como = v; RCPP.assistentes = null; RCPP.detalhes = {};
+  RCPP.como = v; RCPP.assistentes = null; RCPP.assistentesN = null; RCPP.detalhes = {};
   rcppCarregarMesa();
 }
 function rcppFiltrar(f) { RCPP.filtro = f; rcppRenderMesa(); }
@@ -5881,7 +5888,7 @@ async function rcppCorrigirAplicar(id) {
   res.innerHTML = '<span class="spinner"></span>A corrigir…';
   const r = await chamarApi({ acao: 'corrigirAssistenteRcpp', ids, feitoPor: quem, aplicar: true });
   if (!r.ok) { res.innerHTML = `<div class="alerta alerta-erro">${rcppEsc(r.erro || 'Erro.')}</div>`; return; }
-  RCPP.fichas = {}; RCPP.assistentes = null;
+  RCPP.fichas = {}; RCPP.assistentes = null; RCPP.assistentesN = null;
   await rcppAbrirCliente(RCPP.clienteAberto);
   alert(r.corrigidos + ' contrato(s) corrigido(s)' +
     (r.ficha ? '.\n\nA ficha passou a dizer ' + r.ficha + '.' : '.'));
@@ -6258,18 +6265,18 @@ async function rcppLoteAbrir() {
   const el = document.getElementById('rcpp-lote-corpo');
   if (el.innerHTML) { el.innerHTML = ''; return; }
   el.innerHTML = '<span class="spinner"></span>A carregar…';
-  if (!RCPP.assistentes) {
-    const a = await chamarApi({ acao: 'assistentesRcpp' });
+  if (!RCPP.assistentesN) {
+    const a = await chamarApi({ acao: 'assistentesRcpp', contar: true });
     if (!a.ok) { el.innerHTML = `<div class="alerta alerta-erro">${rcppEsc(a.erro || 'Erro.')}</div>`; return; }
-    RCPP.assistentes = a.assistentes;
+    RCPP.assistentesN = a.assistentes;
   }
   // Na origem cabem TODOS, inclusive quem já saiu — é precisamente esse o
   // caso de uso. No destino só quem está cá: o servidor recusa na mesma,
   // mas oferecer uma opção que vai ser recusada é fazer perder tempo.
   const opt = a => `<option value="${rcppEsc(a.username)}">${rcppEsc(a.username)}` +
     `${a.ativo === false ? ' (saiu)' : ''} — ${a.n} aberto${a.n === 1 ? '' : 's'}</option>`;
-  const opsTodos = () => RCPP.assistentes.map(opt).join('');
-  const opsAtivos = () => RCPP.assistentes.filter(a => a.ativo !== false).map(opt).join('');
+  const opsTodos = () => RCPP.assistentesN.map(opt).join('');
+  const opsAtivos = () => RCPP.assistentesN.filter(a => a.ativo !== false).map(opt).join('');
   el.innerHTML = `<div class="rcpp-ro" style="background:#f4f7ff;border-color:#c9d8ff;color:#24407a">
       <div class="rcpp-acc" style="margin-top:0;flex-wrap:wrap">
         <span>De</span>
@@ -6585,12 +6592,12 @@ async function rcppReatribuirDaFicha(nif, nome) {
   if (!el) return;
   if (el.innerHTML) { el.innerHTML = ''; return; }
   el.innerHTML = '<span class="spinner"></span>A carregar…';
-  if (!RCPP.assistentes) {
-    const a = await chamarApi({ acao: 'assistentesRcpp' });
+  if (!RCPP.assistentesN) {
+    const a = await chamarApi({ acao: 'assistentesRcpp', contar: true });
     if (!a.ok) { el.innerHTML = `<div class="alerta alerta-erro">${rcppEsc(a.erro || 'Erro.')}</div>`; return; }
-    RCPP.assistentes = a.assistentes;
+    RCPP.assistentesN = a.assistentes;
   }
-  const ops = RCPP.assistentes.filter(a => a.ativo !== false).map(a =>
+  const ops = RCPP.assistentesN.filter(a => a.ativo !== false).map(a =>
     `<option value="${rcppEsc(a.username)}">${rcppEsc(a.username)} — ${a.n} aberto${a.n === 1 ? '' : 's'}</option>`).join('');
   el.innerHTML = `<div class="rcpp-ro" style="background:#f4f7ff;border-color:#c9d8ff;color:#24407a">
       Passa os <b>RCPP em curso</b> de ${rcppEsc(nome)} para outro assistente. Os fechados e
@@ -6623,12 +6630,12 @@ async function rcppAbrirReatribuir(nif, nome) {
   document.querySelectorAll('[id^="rcpp-reat-"]').forEach(x => { x.innerHTML = ''; });
 
   el.innerHTML = '<span class="spinner"></span>A carregar…';
-  if (!RCPP.assistentes) {
-    const a = await chamarApi({ acao: 'assistentesRcpp' });
+  if (!RCPP.assistentesN) {
+    const a = await chamarApi({ acao: 'assistentesRcpp', contar: true });
     if (!a.ok) { el.innerHTML = `<div class="alerta alerta-erro">${rcppEsc(a.erro || 'Erro.')}</div>`; return; }
-    RCPP.assistentes = a.assistentes;
+    RCPP.assistentesN = a.assistentes;
   }
-  const ops = RCPP.assistentes.filter(a => a.ativo !== false).map(a =>
+  const ops = RCPP.assistentesN.filter(a => a.ativo !== false).map(a =>
     `<option value="${rcppEsc(a.username)}">${rcppEsc(a.username)} — ${a.n} aberto${a.n === 1 ? '' : 's'}</option>`).join('');
   el.innerHTML = `<p class="rodape-nota" style="margin:0 0 .4rem">Passa os <strong>RCPP em curso</strong> de
       ${rcppEsc(nome)} para outro assistente. Os já fechados e os perdidos ficam com quem os fez.</p>
