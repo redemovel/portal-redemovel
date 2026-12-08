@@ -3549,6 +3549,15 @@ function dashGarantirEstilos() {
   .dash-conq { display:flex; flex-wrap:wrap; gap:.4rem; margin-top:.8rem; }
   .dash-conq span { background:rgba(255,255,255,.18); border:1px solid rgba(255,255,255,.3); border-radius:999px; padding:.22rem .65rem; font-size:.74rem; font-weight:700; white-space:nowrap; }
   .dash-grid2 { display:grid; grid-template-columns:1fr 1.3fr; gap:1rem; margin-bottom:1rem; }
+  /* Renovações RCPP (2026-12-08). */
+  .dash-secao-tit { display:flex; flex-wrap:wrap; align-items:baseline; gap:.3rem .6rem; margin:1.6rem 0 .8rem; padding-top:1.2rem; border-top:1px solid var(--gray-light); }
+  .dash-secao-tit h3 { margin:0; font-size:1.15rem; font-weight:800; color:var(--text); }
+  .dash-secao-tit span { font-size:.78rem; color:var(--text-muted); }
+  .dash-kpi.alerta { border-color:#f3c27a; background:#fff8ec; }
+  .dash-motivos { list-style:none; margin:.2rem 0 0; padding:0; display:flex; flex-direction:column; gap:.35rem; font-size:.85rem; }
+  .dash-motivos li { display:grid; grid-template-columns:9.5rem 1fr 2rem; gap:.5rem; align-items:center; }
+  .dash-motivos li i { display:block; height:8px; border-radius:4px; background:#d97706; }
+  .dash-motivos li b { text-align:right; font-variant-numeric:tabular-nums; }
   .dash-tabs { display:flex; gap:.35rem; }
   .dash-tabs button { border:1px solid var(--gray-light); background:var(--white); color:var(--text-muted); border-radius:8px; padding:.3rem .7rem; font-family:'Outfit',sans-serif; font-size:.75rem; font-weight:600; cursor:pointer; }
   .dash-tabs button.on { background:var(--dash-forte); border-color:var(--dash-forte); color:#fff; }
@@ -3674,11 +3683,78 @@ function dashRender() {
     (r.foraDoPainel && r.foraDoPainel.length ? dashForaDoPainelHtml(r.foraDoPainel) : '');
 
   c.innerHTML = topo + hero + kpis +
-    `<div class="dash-grid2">${esquerda || '<div></div>'}${ranking}</div>` + dashHistHtml(r) +
+    `<div class="dash-grid2">${esquerda || '<div></div>'}${ranking}</div>` + dashHistHtml(r) + dashRcppHtml(r, alvo) +
     porAssociar + (r.conferencia ? dashConferenciaHtml(r.conferencia) : '') +
     `<div class="dash-nota">Fonte: Faturação GSV do Controlo de Caixa (chega no dia seguinte à venda). Attach = acessórios ÷ equipamentos, em unidades, como a Vodafone o mede (pode passar de 100%). Acessórios = capas, carga e áudio; devoluções descontam. Não inclui cartões, serviços nem TV. Entram no ranking a partir de ${r.minEquipamentosRanking} equipamentos no mês.</div>` +
     dashBotaoContinuarHtml();
   dashHistDesenhar();
+}
+
+// ── Renovações RCPP (2026-12-08) ──────────────────────────────────────────
+// Secção própria, por baixo do attach/equipamentos: taxa de renovação e
+// renovações fechadas (com posição no grupo), carteira em dia (só no mês
+// corrente), perdas por motivo, treinador e ranking. Sem comissões.
+const DASH_RCPP_LOJAS = { L8A: '8ª Avenida', LOV: 'Ovar', LOA: 'Oliv. Azeméis', LLI: 'Av. Liberdade', LAR: 'Arouca' };
+function dashRcppLoja(c) { return DASH_RCPP_LOJAS[c] || c || '—'; }
+function dashRcppHtml(r, alvo) {
+  const x = r.rcpp;
+  if (!x) return '';
+  const tit = `<div class="dash-secao-tit"><h3>🔄 Renovações (RCPP)</h3><span>${esc(r.mesNome)} · cada cliente conta no mês em que fecha, se perde ou passa à coordenação</span></div>`;
+  if (x.erro) return tit + `<div class="dash-nota">${esc(x.erro)}</div>`;
+  let p = null;
+  if (alvo) p = alvo === r.eu ? x.eu : ((x.detalhe || {})[alvo.username] || { username: alvo.username, nome: alvo.nome, fechadas: 0, terminados: 0, taxa: null, perdidos: 0, entregues: 0, expirados: 0, motivos: {}, carteira: x.corrente ? { abertos: 0, porContactarJanela: 0, emAtraso: 0, winback: 0 } : null, treinador: [] });
+  const g = x.grupo || {};
+  const d = p || g;
+
+  const posT = p ? (p.posTaxa ? `<b>${p.posTaxa}.º</b><span>de ${x.totalTaxa} no grupo</span>` : `<b>—</b><span>entra com ${x.minTaxaRanking} clientes</span>`) : `<b>${x.totalTaxa}</b><span>no ranking</span>`;
+  const posV = p ? (p.posVolume ? `<b>${p.posVolume}.º</b><span>de ${x.totalVolume} no grupo</span>` : `<b>—</b><span>sem renovações</span>`) : `<b>${x.totalVolume}</b><span>com renovações</span>`;
+  const larg = Math.max(0, Math.min(100, Number(d.taxa) || 0));
+  const marca = p && g.taxa !== null && g.taxa !== undefined ? `<em style="left:${Math.min(100, g.taxa)}%"></em>` : '';
+  const hero = `<div class="dash-hero dash-hero-duplo">
+    <div class="dash-metade">
+      <div class="dash-metade-num"><div class="dash-hero-lbl">Taxa de renovação${p ? '' : ' do grupo'}</div><div class="dash-hero-num">${dashPct(d.taxa)}</div>
+        <div class="dash-barra-leg" style="margin-top:.3rem">${d.fechadas || 0} renovados em ${d.terminados || 0} clientes</div></div>
+      <div class="dash-metade-pos"><div class="dash-hero-pos"><div>${posT}</div></div>
+        <div class="dash-barra"><i style="width:${larg}%"></i>${marca}</div>
+        <div class="dash-barra-leg">${p ? `Média do grupo: ${dashPct(g.taxa)} (traço amarelo)` : 'Renovados ÷ clientes com desfecho no mês'}</div></div>
+    </div>
+    <div class="dash-metade">
+      <div class="dash-metade-num"><div class="dash-hero-lbl">Renovações fechadas</div><div class="dash-hero-num">${d.fechadas || 0}</div>
+        <div class="dash-barra-leg" style="margin-top:.3rem">${d.fechadas ? `${dashPct(d.pctJanela)} dentro da janela` : 'nenhuma ainda'}</div></div>
+      <div class="dash-metade-pos"><div class="dash-hero-pos"><div>${posV}</div></div></div>
+    </div>
+  </div>`;
+
+  const c = d.carteira;
+  const kpi = (k, v, s, alerta) => `<div class="dash-kpi${alerta ? ' alerta' : ''}"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
+  const carteira = c ? `<div class="dash-kpis">
+    ${kpi('Por contactar', c.porContactarJanela, 'com a janela já aberta', c.porContactarJanela > 0)}
+    ${kpi('Em atraso', c.emAtraso, 'abertos desde meses anteriores', c.emAtraso > 0)}
+    ${kpi('Win back', c.winback, 'clientes perdidos a recontactar', false)}
+    ${kpi('Em carteira', c.abertos, 'projetos abertos', false)}
+  </div>` : '';
+
+  const nomesM = x.motivosNomes || {};
+  const mot = Object.entries(d.motivos || {}).sort((a, b) => b[1] - a[1]);
+  const maxM = Math.max(1, ...mot.map(m => m[1]));
+  const naoRen = `<div class="dash-nota" style="margin-top:0">${d.perdidos || 0} perdido${d.perdidos === 1 ? '' : 's'} · ${d.entregues || 0} entregue${d.entregues === 1 ? '' : 's'} à coordenação${d.expirados ? ` · ${d.expirados} expirado${d.expirados === 1 ? '' : 's'}` : ''}</div>`;
+  const perdas = `<div class="panel"><div class="panel-header"><div class="panel-title"><div class="dot"></div>Não renovados</div></div>${naoRen}
+    ${mot.length ? `<ul class="dash-motivos">${mot.map(([k, v]) => `<li><span>${esc(nomesM[k] || k)}</span><i style="width:${Math.round((v / maxM) * 100)}%"></i><b>${v}</b></li>`).join('')}</ul>` : '<div class="dash-nota">Sem perdas registadas este mês.</div>'}</div>`;
+
+  const trein = p && p.treinador && p.treinador.length
+    ? `<div class="panel"><div class="panel-header"><div class="panel-title"><div class="dot"></div>Renovações: o que fazer a seguir</div></div><ul class="dash-treinador">${p.treinador.map(m => `<li class="t-${esc(m.tipo)}"><span class="ic">${esc(m.icone)}</span><span>${esc(m.texto)}</span></li>`).join('')}</ul></div>`
+    : '';
+
+  const lista = x.ranking || [];
+  const rank = `<div class="panel"><div class="panel-header"><div class="panel-title"><div class="dot"></div>Ranking de renovações</div></div>
+    ${lista.length ? `<table class="tbl dash-rank"><thead><tr><th>#</th><th>Nome</th><th class="col-loja">Loja</th><th class="num">Renov.</th><th class="num">Taxa</th><th class="num">Clientes</th></tr></thead><tbody>
+    ${lista.map(a => `<tr class="${alvo && a.username === alvo.username ? 'eu' : ''}"><td>${a.posVolume ? a.posVolume + '.º' : '—'}</td><td>${esc(a.nome)}</td><td class="col-loja">${esc(dashRcppLoja(a.loja))}</td><td class="num"><b>${a.fechadas}</b></td><td class="num">${dashPct(a.taxa)}</td><td class="num">${a.terminados}</td></tr>`).join('')}
+    </tbody></table>` : '<div class="dash-nota">Ainda sem renovações com desfecho este mês.</div>'}
+    <div class="dash-nota">Ordenado por renovações fechadas. A taxa conta para o ranking a partir de ${x.minTaxaRanking} clientes no mês.</div></div>`;
+
+  const esquerda = (trein || '') + perdas;
+  return tit + hero + carteira + `<div class="dash-grid2"><div>${esquerda}</div>${rank}</div>` +
+    `<div class="dash-nota">Taxa de renovação = clientes renovados ÷ clientes com desfecho no mês (renovado, perdido, entregue à coordenação ou expirado). Entregue à coordenação conta como não renovado. Cada renovação conta para quem fez o negócio.</div>`;
 }
 
 function dashOpcoesMes(r) {
