@@ -3357,7 +3357,9 @@ function segundaFeira(d) { const dt=new Date(d),dow=dt.getDay(),diff=dow===0?-6:
 // de forma substantiva — invalida as confirmações anteriores (ficam presas à
 // versão antiga) e faz reaparecer o aviso "por confirmar" para todos.
 // IMPORTANTE: manter sincronizado com a constante homónima em registo-movel.html.
-const REGRAS_VERSAO = 1;
+// v2 (2026-12-11): pausa mínima obrigatória (secção 3) e avisos de marcação
+// no telemóvel (nova secção 6).
+const REGRAS_VERSAO = 2;
 
 // Devolve true/false consoante o colaborador já confirmou (ou não) a versão
 // actual do texto — usado quer para actualizar a própria vista "Regras"

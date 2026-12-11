@@ -187,6 +187,8 @@
           <p><strong>Onde ficam guardados.</strong> As fotos ficam numa pasta reservada da empresa (Google Drive); não há partilhas externas nem exploração comercial destes dados.</p>
           <p><strong>Prazo de conservação.</strong> A foto e as coordenadas GPS de cada marcação são conservadas durante 365 dias, findo os quais são apagadas automaticamente pelo sistema. O essencial do registo (data, hora, dentro/fora de zona) mantém-se para histórico, mas sem a foto nem a localização exata.</p>
           <p><strong>Os teus direitos.</strong> Podes pedir esclarecimentos, aceder à informação que te diz respeito ou solicitar retificação junto da Susana Coutinho ou do Ricardo Bastos.</p>
+          <p><strong>Pausa mínima (desde 10/12/2026).</strong> Em dias com mais de 6 horas entre a entrada e a saída, é sempre descontada pelo menos a pausa prevista no teu horário (1h, ou 1h30 nos horários que a preveem), mesmo que marques menos. Continua a marcar sempre o início e o regresso da pausa.</p>
+          <p><strong>Avisos no telemóvel.</strong> Podes ativar avisos à hora da entrada, pausa, regresso e saída em <a href="https://redemovel-registo-ponto-389728721690.europe-west1.run.app/avisos" target="_blank" rel="noopener">Avisos de Ponto</a>. Só guardam o endereço de notificações do telemóvel; não recolhem localização nem fotos.</p>
           <p>Texto completo das regras de assiduidade (tolerâncias, aprovações, etc.) disponível no portal da equipa, separador "Regras" (computador).</p>
         </div>
         <div id="regras-estado-mv" class="regras-estado-mv"></div>
@@ -411,7 +413,8 @@ function minParaHora(min) { min = Number(min); const h = Math.floor(min/60), m =
 // de forma substantiva — invalida as confirmações anteriores.
 // IMPORTANTE: manter sincronizado com a constante REGRAS_VERSAO em
 // portal-redemovel.html (portal-redemovel.js).
-const REGRAS_VERSAO_MV = 1;
+// v2 (2026-12-11): pausa mínima e avisos de marcação no telemóvel.
+const REGRAS_VERSAO_MV = 2;
 
 function toggleRegrasMovel() {
   const texto = document.getElementById('regras-texto-mv');
