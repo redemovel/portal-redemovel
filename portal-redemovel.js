@@ -3365,7 +3365,28 @@ const REGRAS_VERSAO = 2;
 // actual do texto — usado quer para actualizar a própria vista "Regras"
 // (banner, info, botão de rodapé, badge no separador), quer por
 // verificarRegrasGate() para decidir se bloqueia a navegação.
+
+// ── Regras v2 (2026-12-11): pausa mínima + avisos no telemóvel ─────────────
+// O texto das Regras vive no equipa-redemovel-v3.html (GAS). Para não obrigar
+// a editar esse ficheiro, os dois acrescentos são inseridos aqui, no sítio
+// certo da página: depois do parágrafo das pausas que ultrapassam o previsto
+// (secção 3) e antes de "Qualquer dúvida sobre estas regras" (nova secção 6).
+// Idempotente: só insere uma vez; se o texto já estiver no HTML, não duplica.
+const REGRAS_V2_BLOCO1 = '<p><strong>Pausa mínima obrigatória (a partir de 10 de dezembro de 2026).</strong> Nenhum trabalhador pode prestar mais de 5 horas de trabalho seguidas sem pausa. Por isso, em todos os dias com mais de 6 horas entre a entrada e a saída, o sistema desconta sempre, no mínimo, a pausa prevista no horário de cada trabalhador — 1 hora na generalidade dos horários e 1 hora e 30 minutos nos horários que a preveem.</p> <p>Se a pausa marcada for mais curta do que a prevista (por exemplo, por esquecimento ou por uma marcação desfasada), o tempo em falta é descontado na mesma e não é contabilizado como tempo de trabalho nem como trabalho adicional. Se a pausa marcada for mais longa do que a prevista, conta o tempo efetivamente marcado.</p> <p>Esta regra não dispensa a marcação: o início e o regresso de cada pausa devem continuar a ser sempre registados no sistema.</p>';
+const REGRAS_V2_BLOCO2 = '<h3 style="font-size:1rem;color:var(--teal);margin:1.5rem 0 .75rem 0">6. Avisos de marcação no telemóvel</h3> <p>Para ajudar a evitar esquecimentos, cada trabalhador pode ativar no seu telemóvel avisos automáticos à hora de cada movimento do seu horário: <strong>entrada, início da pausa, regresso da pausa e saída</strong>. O aviso só é enviado se essa marcação ainda não tiver sido feita. Não há avisos nos dias de folga nem durante as férias.</p> <p><strong>Como ativar (uma única vez em cada telemóvel):</strong></p> <p>1. No telemóvel, abrir <a href="https://redemovel-registo-ponto-389728721690.europe-west1.run.app/avisos" target="_blank" rel="noopener" style="color:var(--teal);font-weight:600">a página dos Avisos de Ponto</a> (link: <span style="font-family:monospace;font-size:.8rem">redemovel-registo-ponto-389728721690.europe-west1.run.app/avisos</span>).<br> 2. Entrar com o mesmo utilizador e password do portal.<br> 3. Tocar em <strong>Ativar avisos neste telemóvel</strong> e aceitar o pedido de notificações.<br> 4. Tocar em <strong>Enviar aviso de teste</strong> para confirmar que está a funcionar.</p> <p><strong>Android:</strong> usar o Chrome. <strong>iPhone:</strong> abrir a página no Safari, tocar em <em>Partilhar</em> → <em>Adicionar ao ecrã principal</em>, abrir a partir do novo ícone <em>Avisos Ponto</em> e ativar aí (a Apple só permite avisos a partir do ícone no ecrã principal).</p> <p>Os avisos são uma ajuda e não substituem a marcação: a responsabilidade de registar corretamente a entrada, as pausas e a saída continua a ser de cada trabalhador. Os avisos podem ser desativados a qualquer momento na mesma página.</p> <p><strong>Dados:</strong> para enviar os avisos, o sistema guarda apenas o endereço técnico de notificações do telemóvel associado ao utilizador. Os avisos não recolhem localização, fotografias nem qualquer outro dado do telemóvel, e esse endereço é apagado quando os avisos são desativados ou deixam de ser válidos.</p>';
+function regrasAplicarV2() {
+  const vista = document.getElementById('view-regras');
+  if (!vista || vista.querySelector('[data-regras-v2]') || /Pausa mínima obrigatória/.test(vista.textContent)) return;
+  const ps = [...vista.querySelectorAll('p')];
+  const pPausas = ps.find(p => /Sempre que exista uma pausa que ultrapasse/.test(p.textContent));
+  const pDuvidas = ps.find(p => /Qualquer dúvida sobre estas regras/.test(p.textContent));
+  if (pPausas) { const d = document.createElement('div'); d.setAttribute('data-regras-v2', '1'); d.innerHTML = REGRAS_V2_BLOCO1; pPausas.after(d); }
+  if (pDuvidas) { const d = document.createElement('div'); d.setAttribute('data-regras-v2', '2'); d.innerHTML = REGRAS_V2_BLOCO2; pDuvidas.before(d); }
+}
+try { regrasAplicarV2(); } catch (_) {}
+
 async function regrasActivar() {
+  try { regrasAplicarV2(); } catch (_) {}
   const r = await assApi({acao:'minhaConfirmacaoRegras', versao:REGRAS_VERSAO});
   // 2026-09-12 (correcção no mesmo dia): r.ok===false significa "não
   // conseguimos perguntar ao servidor" (falha de rede/timeout) — não é o
