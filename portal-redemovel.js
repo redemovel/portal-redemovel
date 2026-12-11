@@ -3378,10 +3378,20 @@ function regrasAplicarV2() {
   const vista = document.getElementById('view-regras');
   if (!vista || vista.querySelector('[data-regras-v2]') || /Pausa mínima obrigatória/.test(vista.textContent)) return;
   const ps = [...vista.querySelectorAll('p')];
-  const pPausas = ps.find(p => /Sempre que exista uma pausa que ultrapasse/.test(p.textContent));
-  const pDuvidas = ps.find(p => /Qualquer dúvida sobre estas regras/.test(p.textContent));
-  if (pPausas) { const d = document.createElement('div'); d.setAttribute('data-regras-v2', '1'); d.innerHTML = REGRAS_V2_BLOCO1; pPausas.after(d); }
-  if (pDuvidas) { const d = document.createElement('div'); d.setAttribute('data-regras-v2', '2'); d.innerHTML = REGRAS_V2_BLOCO2; pDuvidas.before(d); }
+  const hs = [...vista.querySelectorAll('h3')];
+  const painel = vista.querySelector('.panel') || vista;
+  const bloco = (n, html) => { const d = document.createElement('div'); d.setAttribute('data-regras-v2', n); d.innerHTML = html; return d; };
+  // Bloco 1: depois do parágrafo das pausas que ultrapassam o previsto; sem
+  // ele, antes da secção 4; em último caso, no fim do painel das regras.
+  const pPausas = ps.find(p => /pausa que ultrapass/i.test(p.textContent));
+  const h4 = hs.find(h => /^\s*4\./.test(h.textContent));
+  if (pPausas) pPausas.after(bloco('1', REGRAS_V2_BLOCO1));
+  else if (h4) h4.before(bloco('1', REGRAS_V2_BLOCO1));
+  else painel.appendChild(bloco('1', REGRAS_V2_BLOCO1));
+  // Bloco 2 (secção 6): antes de "Qualquer dúvida…"; sem ele, no fim do painel.
+  const pDuvidas = ps.find(p => /Qualquer d[úu]vida/i.test(p.textContent));
+  if (pDuvidas) pDuvidas.before(bloco('2', REGRAS_V2_BLOCO2));
+  else painel.appendChild(bloco('2', REGRAS_V2_BLOCO2));
 }
 try { regrasAplicarV2(); } catch (_) {}
 
