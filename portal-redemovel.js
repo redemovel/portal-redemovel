@@ -49,6 +49,8 @@ const ACCOES_CLOUD_RUN = new Set([
   'confirmarLeituraRegras', 'minhaConfirmacaoRegras', 'arranqueMovel', 'listarConfirmacoesRegras',
   // "Ao Vivo" / Ocupação Diária (2026-09-13)
   'ocupacaoDiaria',
+  // Avisos de marcação no telemóvel — lista da equipa em Gestão (2026-12-12)
+  'avisosListarEquipa',
 ]);
 
 // Único sítio que decide o destino de um pedido — usado tanto por api() como
@@ -1313,12 +1315,74 @@ function toggleSeccao(id, header) {
   if (seta) seta.style.transform=fechado?'rotate(90deg)':'';
 }
 
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  GESTÃO → 🔔 AVISOS (2026-12-12): quem tem os avisos de marcação ligados
+// ═══════════════════════════════════════════════════════════════════════════
+// O separador e o painel são acrescentados aqui (não estão no
+// equipa-redemovel-v3.html), a seguir a "Aprovações". Só master/coordenador
+// vêem Gestão; o servidor volta a confirmar a permissão.
+const AVISOS_URL = 'https://redemovel-registo-ponto-389728721690.europe-west1.run.app/avisos';
+function avisosInjetarSeparador() {
+  const vista = document.getElementById('view-gestao');
+  if (!vista || document.getElementById('gpanel-avisos')) return;
+  const tabs = [...vista.querySelectorAll('.gestao-tab')];
+  if (!tabs.length) return;
+  const btn = document.createElement('button');
+  btn.className = 'gestao-tab'; btn.textContent = '🔔 Avisos';
+  btn.onclick = function () { showGestaoTab('avisos', this); };
+  const depois = tabs.find(t => /Aprova/.test(t.textContent)) || tabs[tabs.length - 1];
+  depois.after(btn);
+  const painel = document.createElement('div');
+  painel.className = 'gestao-panel'; painel.id = 'gpanel-avisos';
+  painel.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:1rem">
+      <div style="font-size:.85rem;color:var(--text-muted)">Quem tem os avisos de entrada, pausa e saída ligados no telemóvel. Link para ativar: <a href="${AVISOS_URL}" target="_blank" rel="noopener" style="color:var(--teal);font-weight:600">${AVISOS_URL.replace('https://', '')}</a></div>
+      <div style="display:flex;gap:.5rem;align-items:center">
+        <select class="form-input" id="avisos-filtro" style="width:auto" onchange="renderAvisosEquipa()"><option value="">Todos</option><option value="sem">Só sem avisos</option><option value="com">Só com avisos</option></select>
+        <button class="btn-primary" style="width:auto;padding:.55rem 1rem;background:var(--success)" onclick="carregarAvisosEquipa()">🔄 Actualizar</button>
+      </div>
+    </div>
+    <div class="panel"><div id="avisos-equipa"><div style="text-align:center;padding:1.5rem;color:var(--text-muted)">A carregar…</div></div></div>`;
+  const ultimo = [...vista.querySelectorAll('.gestao-panel')].pop();
+  (ultimo ? ultimo.parentNode : vista).appendChild(painel);
+}
+let AVISOS_EQUIPA = null;
+async function carregarAvisosEquipa() {
+  const el = document.getElementById('avisos-equipa');
+  if (!el) return;
+  el.innerHTML = '<div style="text-align:center;padding:1.5rem;color:var(--text-muted)">A carregar…</div>';
+  const r = await assApi({ acao: 'avisosListarEquipa' });
+  if (!r || !r.ok) { el.innerHTML = `<div style="color:var(--danger);padding:1rem">${esc((r && r.erro) || 'Erro ao carregar.')}</div>`; return; }
+  AVISOS_EQUIPA = r;
+  renderAvisosEquipa();
+}
+function renderAvisosEquipa() {
+  const el = document.getElementById('avisos-equipa');
+  if (!el || !AVISOS_EQUIPA) return;
+  const f = (document.getElementById('avisos-filtro') || {}).value || '';
+  const todos = AVISOS_EQUIPA.equipa || [];
+  const lista = todos.filter(c => !f || (f === 'com' ? c.dispositivos.length : !c.dispositivos.length));
+  const linhas = lista.map(c => {
+    const d = c.dispositivos;
+    const estado = d.length
+      ? `<span style="color:var(--success);font-weight:700">🔔 Ativos</span>`
+      : `<span style="color:var(--text-muted);font-weight:600">⚪ Sem avisos</span>`;
+    const tel = d.length ? d.map(x => `${x.tipo === 'iPhone' ? '🍏' : x.tipo === 'Android' ? '🤖' : '📱'} ${esc(x.tipo)}${x.desde ? ` <span style="color:var(--text-muted);font-size:.75rem">desde ${esc(x.desde.split('-').reverse().join('/'))}</span>` : ''}`).join('<br>') : '—';
+    return `<tr><td style="font-weight:600">${esc(c.nome)}</td><td style="color:var(--text-muted);font-size:.78rem">${esc(String(c.role || '').replace(/_/g, ' '))}</td><td>${estado}</td><td>${tel}</td></tr>`;
+  }).join('');
+  el.innerHTML = `<div style="margin-bottom:.75rem;font-size:.85rem"><b>${AVISOS_EQUIPA.comAvisos}</b> de <b>${todos.length}</b> colaboradores com avisos ativos.</div>
+    <table class="tbl"><thead><tr><th>Colaborador</th><th>Função</th><th>Avisos</th><th>Telemóvel(is)</th></tr></thead><tbody>${linhas || '<tr><td colspan="4" style="text-align:center;color:var(--text-muted)">Ninguém nesta lista.</td></tr>'}</tbody></table>`;
+}
+try { avisosInjetarSeparador(); } catch (_) {}
+
 function showGestaoTab(id, btn) {
   document.querySelectorAll('.gestao-panel').forEach(p=>p.classList.remove('active'));
   document.querySelectorAll('.gestao-tab').forEach(t=>t.classList.remove('active'));
   document.getElementById('gpanel-'+id).classList.add('active');
   if (btn) btn.classList.add('active');
   if (id==='turnos') carregarTurnos();
+  if (id==='avisos') carregarAvisosEquipa();
   if (id==='balizas') carregarBalizas();
   if (id==='horarios') {
     const carregarHor=()=>{ popularSelectLocal('hor-local'); popularSelectLocal('at-local'); carregarHorariosTipo(); popularFiltrosAtribuicoes(); popularFiltrosExcecoes(); };
