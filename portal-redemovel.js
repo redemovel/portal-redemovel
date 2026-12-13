@@ -1376,6 +1376,326 @@ function renderAvisosEquipa() {
 }
 try { avisosInjetarSeparador(); } catch (_) {}
 
+// ═══════════════════════════════════════════════════════════════════════════
+//  GESTÃO → 🧩 PLANEAR SEMANA (2026-12-13)
+// ═══════════════════════════════════════════════════════════════════════════
+// Pedido do Ricardo: atribuir horários arrastando nomes para os horários-tipo
+// de cada local, editar/criar horários-tipo no próprio local, e ver a
+// cobertura de cada loja por dia (meias horas, como o Gantt).
+// Usa SÓ acções que já existem (nenhuma alteração de servidor):
+//   ler: listarLocais, listarColaboradores, listarTurnosTipo,
+//        listarHorariosTipoSemanal, listarAtribuicoesSemana {semanaInicio},
+//        listarExcecoesDia, listarFerias {estado:'aprovado', ano}
+//   gravar: atribuirSemana (com decisoesConflito), apagarAtribuicaoSemana,
+//           criarHorarioTipoSemanal, editarHorarioTipoSemanal
+// "Aberto" num dia = do início do 1.º ao fim do último turno que os
+// horários-tipo desse local têm nesse dia (não há horas de abertura
+// guardadas por loja); meia hora sem ninguém dentro disso = buraco (vermelho).
+// O separador e o painel são acrescentados aqui (não estão no HTML do GAS).
+const PL_DIAS = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+const PL_CAMPOS = ['turnoSeg', 'turnoTer', 'turnoQua', 'turnoQui', 'turnoSex', 'turnoSab', 'turnoDom'];
+const PL_CORES = ['#99f6e4', '#bfdbfe', '#fde68a', '#fbcfe8', '#c7d2fe', '#bbf7d0', '#fed7aa', '#ddd6fe', '#a5f3fc', '#fecaca', '#d9f99d', '#e9d5ff'];
+const PL = { semana: null, turnos: [], horarios: [], atrib: [], excecoes: [], ferias: [], sel: null, drag: null, edit: null, editDados: null, so: 'lojas', aberto: {} };
+
+function plInjetarSeparador() {
+  const vista = document.getElementById('view-gestao');
+  if (!vista || document.getElementById('gpanel-planear')) return;
+  const tabs = [...vista.querySelectorAll('.gestao-tab')];
+  if (!tabs.length) return;
+  const btn = document.createElement('button');
+  btn.className = 'gestao-tab'; btn.textContent = '🧩 Planear semana';
+  btn.onclick = function () { showGestaoTab('planear', this); };
+  const antes = tabs.find(t => /Horários/.test(t.textContent));
+  if (antes) antes.after(btn); else tabs[0].before(btn);
+  const painel = document.createElement('div');
+  painel.className = 'gestao-panel'; painel.id = 'gpanel-planear';
+  painel.innerHTML = '<div id="pl-raiz"><div style="text-align:center;padding:1.5rem;color:var(--text-muted)">A carregar…</div></div>';
+  const ultimo = [...vista.querySelectorAll('.gestao-panel')].pop();
+  (ultimo ? ultimo.parentNode : vista).appendChild(painel);
+  const css = document.createElement('style');
+  css.textContent = `
+  #pl-raiz .pl-chip{cursor:grab;user-select:none;display:inline-flex;align-items:center;gap:4px;border-radius:999px;font-size:.8rem;font-weight:600;padding:5px 10px;border:2px solid transparent;background:#fff}
+  #pl-raiz .pl-chip.sem{background:#fff7ed;border-color:#fdba74}
+  #pl-raiz .pl-chip.sel{background:var(--teal);color:#fff;border-color:var(--teal)}
+  #pl-raiz .pl-chip.aus{cursor:not-allowed;background:#f1f5f5;color:#6b8080;border:2px dashed #cfdede}
+  #pl-raiz .pl-card{border:1px solid var(--gray-light);border-radius:10px;padding:.6rem;background:#fbfdfd;display:flex;flex-direction:column;gap:.35rem;min-height:60px}
+  #pl-raiz .pl-card.alvo{outline:2px dashed var(--teal);outline-offset:2px;background:var(--teal-pale)}
+  #pl-raiz .pl-lista.alvo{outline:2px dashed var(--teal);outline-offset:2px}
+  #pl-raiz .pl-x{width:20px;height:20px;border:0;border-radius:50%;background:#fff;color:#5a7878;cursor:pointer;font-size:.7rem;line-height:1;padding:0}
+  #pl-raiz .pl-slot{flex:1;min-width:0;height:15px;border-radius:2px;color:#fff;font-size:.6rem;font-weight:700;text-align:center;line-height:15px}
+  #pl-raiz .pl-pill{padding:.4rem .8rem;border-radius:999px;font-size:.8rem;font-weight:700}
+  @media(max-width:900px){#pl-raiz .pl-cols{flex-direction:column}#pl-raiz .pl-side{max-width:none !important;position:static !important;max-height:none !important;flex-basis:auto !important}}`;
+  document.head.appendChild(css);
+  const raiz = painel;
+  raiz.addEventListener('dragstart', e => { const c = e.target.closest('[data-u]'); if (!c) return; PL.drag = c.dataset.u; try { e.dataTransfer.setData('text/plain', PL.drag); e.dataTransfer.effectAllowed = 'move'; } catch (_) {} });
+  raiz.addEventListener('dragend', () => { PL.drag = null; raiz.querySelectorAll('.alvo').forEach(x => x.classList.remove('alvo')); });
+  raiz.addEventListener('dragover', e => { const a = e.target.closest('[data-h],[data-lista]'); if (!a || !PL.drag) return; e.preventDefault(); raiz.querySelectorAll('.alvo').forEach(x => { if (x !== a) x.classList.remove('alvo'); }); a.classList.add('alvo'); });
+  raiz.addEventListener('drop', e => {
+    const a = e.target.closest('[data-h],[data-lista]'); if (!a || !PL.drag) return;
+    e.preventDefault(); const u = PL.drag; PL.drag = null; a.classList.remove('alvo');
+    if (a.dataset.h) plAtribuir(u, a.dataset.h); else plRetirar(u);
+  });
+}
+
+function plSemanaTexto(seg) {
+  const d = new Date(seg + 'T12:00:00'), f = new Date(d); f.setDate(d.getDate() + 6);
+  const fmt = x => x.toLocaleDateString('pt-PT', { day: 'numeric', month: 'short' });
+  return `${fmt(d)} a ${fmt(f)} ${f.getFullYear()}`;
+}
+function plDiaISO(seg, i) { const d = new Date(seg + 'T12:00:00'); d.setDate(d.getDate() + i); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function plMudarSemana(delta) { PL.semana = plDiaISO(PL.semana, delta * 7); PL.sel = null; plCarregarSemana(); }
+function plIrPara(v) { if (!v) return; PL.semana = segundaFeira(new Date(v + 'T12:00:00')); PL.sel = null; plCarregarSemana(); }
+
+async function plAbrir() {
+  plInjetarSeparador();
+  if (!PL.semana) PL.semana = segundaFeira(new Date());
+  const tarefas = [];
+  if (!LOCAIS_CACHE.length) tarefas.push(carregarLocaisCache());
+  if (!COLABORADORES_CACHE.length) tarefas.push(carregarColaboradoresCache());
+  tarefas.push(assApi({ acao: 'listarTurnosTipo' }).then(r => { if (r.ok) PL.turnos = r.turnos; }));
+  tarefas.push(plCarregarHorarios());
+  await Promise.all(tarefas);
+  await plCarregarSemana();
+}
+async function plCarregarHorarios() {
+  const r = await assApi({ acao: 'listarHorariosTipoSemanal' });
+  if (r.ok) PL.horarios = r.horarios.filter(h => String(h.ativo).toUpperCase() !== 'FALSE');
+}
+async function plCarregarSemana() {
+  const seg = PL.semana, dom = plDiaISO(seg, 6);
+  const anos = [...new Set([seg.slice(0, 4), dom.slice(0, 4)])];
+  const [ra, re, ...rf] = await Promise.all([
+    assApi({ acao: 'listarAtribuicoesSemana', filtros: { semanaInicio: seg } }),
+    assApi({ acao: 'listarExcecoesDia', filtros: {} }),
+    ...anos.map(ano => assApi({ acao: 'listarFerias', filtros: { estado: 'aprovado', ano } })),
+  ]);
+  if (!ra.ok) { document.getElementById('pl-raiz').innerHTML = `<div style="color:var(--danger);padding:1rem">${esc(ra.erro || 'Erro ao carregar a semana.')}</div>`; return; }
+  PL.atrib = ra.atribuicoes || [];
+  PL.excecoes = re.ok ? (re.excecoes || []).filter(e => e.data >= seg && e.data <= dom) : [];
+  const fer = []; rf.forEach(r => { if (r.ok) (r.ferias || []).forEach(f => fer.push(f)); });
+  PL.ferias = fer.filter(f => f.estado === 'aprovado' && String(f.dataFim).slice(0, 10) >= seg && String(f.dataInicio).slice(0, 10) <= dom);
+  plRender();
+}
+
+const plTurno = id => PL.turnos.find(t => t.id === id) || null;
+const plTrabalha = t => t && Number(t.fimMin) > Number(t.inicioMin);
+const plHor = id => PL.horarios.find(h => h.id === id) || null;
+const plAtribDe = u => PL.atrib.find(a => a.username === u) || null;
+function plAusente(u, data) {
+  return PL.ferias.find(f => f.username === u && String(f.dataInicio).slice(0, 10) <= data && String(f.dataFim).slice(0, 10) >= data) || null;
+}
+// Turno real de uma pessoa num dia: férias > exceção do dia > horário da semana.
+function plTurnoDoDia(u, i) {
+  const data = plDiaISO(PL.semana, i);
+  if (plAusente(u, data)) return null;
+  const ex = PL.excecoes.find(e => e.username === u && e.data === data);
+  if (ex) { const t = plTurno(ex.turnoTipoId); return plTrabalha(t) ? { t, exc: true } : null; }
+  const a = plAtribDe(u); if (!a) return null;
+  const h = plHor(a.horarioTipoId); if (!h) return null;
+  const t = plTurno(h[PL_CAMPOS[i]]);
+  return plTrabalha(t) ? { t, exc: false } : null;
+}
+function plPausas(t) {
+  return [1, 2, 3].map(k => { const a = t['pausa' + k + 'InicioMin'], b = t['pausa' + k + 'FimMin']; return (a !== '' && a != null && b !== '' && b != null && Number(b) > Number(a)) ? [Number(a), Number(b)] : null; }).filter(Boolean);
+}
+const plHH = m => { m = Number(m); const h = Math.floor(m / 60), r = m % 60; return r ? `${h}h${String(r).padStart(2, '0')}` : `${h}h`; };
+const plNome = u => { const c = COLABORADORES_CACHE.find(x => x.username === u); return c ? c.nome : u; };
+const plCor = u => { const i = COLABORADORES_CACHE.findIndex(x => x.username === u); return PL_CORES[(i < 0 ? 0 : i) % PL_CORES.length]; };
+const plELoja = c => /loja/i.test(String(c.role || ''));
+
+function plRender() {
+  const raiz = document.getElementById('pl-raiz'); if (!raiz) return;
+  const seg = PL.semana;
+  const colabs = COLABORADORES_CACHE.slice().sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt', { sensitivity: 'base' }));
+  const visiveis = colabs.filter(c => PL.so === 'todos' || plELoja(c) || plAtribDe(c.username));
+  const ausenteSemana = u => [0, 1, 2, 3, 4, 5, 6].every(i => plAusente(u, plDiaISO(seg, i)));
+  const sem = visiveis.filter(c => !plAtribDe(c.username) && !ausenteSemana(c.username));
+  const com = visiveis.filter(c => plAtribDe(c.username));
+  const aus = colabs.filter(c => PL.ferias.some(f => f.username === c.username));
+  const chip = (c, extra) => {
+    const a = plAtribDe(c.username), h = a ? plHor(a.horarioTipoId) : null;
+    const cls = PL.sel === c.username ? 'sel' : (a ? '' : 'sem');
+    return `<span class="pl-chip ${cls}" draggable="true" data-u="${esc(c.username)}" onclick="plEscolher('${esc(c.username)}')" title="${esc(c.role || '')}">${esc(c.nome)}${extra && h ? ` <span style="color:${PL.sel === c.username ? '#fff' : 'var(--text-muted)'};font-weight:500;font-size:.7rem">· ${esc(h.nome)} · ${esc((LOCAIS_CACHE.find(l => l.id === h.localId) || {}).nome || h.localId)}</span>` : ''}</span>`;
+  };
+  // Locais com horários-tipo, pela ordem do portal.
+  const locais = LOCAIS_CACHE.filter(l => PL.horarios.some(h => h.localId === l.id));
+  let buracosTotal = 0;
+  const blocos = locais.map(l => {
+    const hs = PL.horarios.filter(h => h.localId === l.id).sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt', { numeric: true }));
+    const turnosLocal = PL.turnos.filter(t => t.localId === l.id && plTrabalha(t) && String(t.ativo).toUpperCase() !== 'FALSE');
+    const cards = hs.map(h => {
+      const nos = PL.atrib.filter(a => a.horarioTipoId === h.id);
+      const resumo = PL_CAMPOS.map((c, i) => { const t = plTurno(h[c]); return plTrabalha(t) ? `${PL_DIAS[i]} ${plHH(t.inicioMin)}–${plHH(t.fimMin)}` : null; }).filter(Boolean).join(' · ') || 'Só folgas';
+      const editor = PL.edit === h.id ? plEditorHtml(l, turnosLocal) : '';
+      return `<div class="pl-card" data-h="${esc(h.id)}" onclick="plTocar('${esc(h.id)}')">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:.4rem"><b style="font-size:.88rem">${esc(h.nome)}</b>
+          <button class="btn-sm teal" onclick="event.stopPropagation();plEditar('${esc(h.id)}')">${PL.edit === h.id ? '✕ Fechar' : '✎ Editar'}</button></div>
+        <div style="font-size:.7rem;color:var(--text-muted);line-height:1.35">${esc(resumo)}</div>${editor}
+        <div style="display:flex;flex-wrap:wrap;gap:4px">${nos.map(a => `<span class="pl-chip" draggable="true" data-u="${esc(a.username)}" style="background:${plCor(a.username)};padding:3px 3px 3px 9px" onclick="event.stopPropagation()">${esc(plNome(a.username))}<button class="pl-x" title="Retirar" onclick="event.stopPropagation();plRetirar('${esc(a.username)}')">✕</button></span>`).join('') || '<span style="font-size:.72rem;color:#9ab0b0">Larga aqui um nome</span>'}</div>
+      </div>`;
+    }).join('');
+    const novo = PL.edit === 'novo:' + l.id
+      ? `<div class="pl-card">${plEditorHtml(l, turnosLocal)}</div>`
+      : `<button onclick="plNovo('${esc(l.id)}')" style="border:2px dashed #cfdede;border-radius:10px;background:transparent;color:var(--teal);font-weight:700;min-height:60px;cursor:pointer;font-family:inherit">+ Novo horário</button>`;
+    // Cobertura
+    let buracos = 0;
+    const dias = PL_DIAS.map((dia, i) => {
+      const doDia = hs.map(h => plTurno(h[PL_CAMPOS[i]])).filter(plTrabalha);
+      const pessoas = [];
+      COLABORADORES_CACHE.forEach(c => { const r = plTurnoDoDia(c.username, i); if (r && r.t.localId === l.id) pessoas.push({ u: c.username, ...r }); });
+      const ini = Math.min(...doDia.map(t => Number(t.inicioMin)), ...pessoas.map(p => Number(p.t.inicioMin)));
+      const fim = Math.max(...doDia.map(t => Number(t.fimMin)), ...pessoas.map(p => Number(p.t.fimMin)));
+      return { dia, i, pessoas, ini, fim, aberto: isFinite(ini) && fim > ini };
+    });
+    const abertos = dias.filter(d => d.aberto);
+    const A = abertos.length ? Math.min(...abertos.map(d => d.ini)) : 600, F = abertos.length ? Math.max(...abertos.map(d => d.fim)) : 1140;
+    const span = Math.max(30, F - A), pct = v => Math.max(0, Math.min(100, (v - A) / span * 100));
+    const horas = []; for (let x = Math.ceil(A / 60) * 60; x < F; x += 60) horas.push(`<span style="position:absolute;left:${pct(x)}%;font-size:.6rem;color:var(--text-muted)">${x / 60}h</span>`);
+    const linhas = dias.map(d => {
+      if (!d.aberto) return `<div style="display:grid;grid-template-columns:38px 1fr;gap:6px;align-items:center"><b style="font-size:.72rem">${d.dia}</b><span style="font-size:.7rem;color:#9ab0b0">sem turnos</span></div>`;
+      let slots = '';
+      for (let x = A; x < F; x += 30) {
+        if (x < d.ini || x >= d.fim) { slots += `<span class="pl-slot" style="background:#eef3f3"></span>`; continue; }
+        const n = d.pessoas.filter(p => x >= Number(p.t.inicioMin) && x < Number(p.t.fimMin) && !plPausas(p.t).some(([a, b]) => x >= a && x < b)).length;
+        if (!n) buracos++;
+        slots += `<span class="pl-slot" title="${d.dia} ${plHH(x)}: ${n} pessoa(s)" style="background:${n === 0 ? '#dc2626' : n === 1 ? '#f59e0b' : '#0d9488'}">${n || ''}</span>`;
+      }
+      const barras = d.pessoas.sort((a, b) => a.t.inicioMin - b.t.inicioMin).map(p => {
+        const ps = plPausas(p.t).map(([a, b]) => `<div style="position:absolute;top:0;bottom:0;left:${pct(a)}%;width:${pct(b) - pct(a)}%;background:repeating-linear-gradient(45deg,#fff,#fff 2px,#e3eded 2px,#e3eded 4px)"></div>`).join('');
+        return `<div style="position:relative;height:13px"><div style="position:absolute;top:0;bottom:0;left:${pct(p.t.inicioMin)}%;width:${pct(p.t.fimMin) - pct(p.t.inicioMin)}%;background:${plCor(p.u)};border-radius:3px;font-size:.6rem;line-height:13px;padding-left:4px;overflow:hidden;white-space:nowrap;box-sizing:border-box">${p.exc ? '⚡ ' : ''}${esc(plNome(p.u))} ${plHH(p.t.inicioMin)}–${plHH(p.t.fimMin)}</div>${ps}</div>`;
+      }).join('');
+      return `<div style="display:grid;grid-template-columns:38px 1fr;gap:6px;align-items:start"><b style="font-size:.72rem;padding-top:1px">${d.dia}</b><div style="display:flex;flex-direction:column;gap:2px"><div style="display:flex;gap:1px">${slots}</div>${barras}</div></div>`;
+    }).join('');
+    buracosTotal += buracos;
+    const aberto = PL.aberto[l.id] !== false;
+    return `<div style="background:var(--white);border:1px solid var(--gray-light);border-radius:14px;overflow:hidden">
+      <div onclick="plDobrar('${esc(l.id)}')" style="cursor:pointer;background:var(--teal);color:#fff;padding:.6rem 1rem;display:flex;flex-wrap:wrap;gap:.5rem;justify-content:space-between;align-items:center">
+        <b>${aberto ? '▾' : '▸'} ${esc(l.nome)}</b><span style="font-size:.78rem;opacity:.9">${PL.atrib.filter(a => hs.some(h => h.id === a.horarioTipoId)).length} pessoa(s) · ${buracos ? `⛔ ${buracos / 2}h sem ninguém` : '✓ sempre coberto'}</span></div>
+      ${aberto ? `<div style="padding:.75rem;display:flex;flex-direction:column;gap:.75rem">
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:.6rem">${cards}${novo}</div>
+        <div style="border-top:1px solid var(--gray-light);padding-top:.6rem;display:flex;flex-direction:column;gap:3px">
+          <div style="display:grid;grid-template-columns:38px 1fr;gap:6px"><span></span><div style="position:relative;height:12px">${horas.join('')}</div></div>${linhas}</div>
+      </div>` : ''}</div>`;
+  }).join('');
+
+  raiz.innerHTML = `
+  <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.6rem;margin-bottom:.8rem">
+    <div style="display:flex;flex-wrap:wrap;align-items:center;gap:.4rem">
+      <button class="btn-sm teal" style="padding:.5rem .8rem" onclick="plMudarSemana(-1)">‹</button>
+      <b style="padding:0 .5rem">Semana de ${esc(plSemanaTexto(seg))}</b>
+      <button class="btn-sm teal" style="padding:.5rem .8rem" onclick="plMudarSemana(1)">›</button>
+      <input type="date" class="form-input" style="width:auto;padding:.4rem .6rem" value="${seg}" onchange="plIrPara(this.value)">
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:.4rem">
+      <button class="btn-primary" style="width:auto;padding:.55rem 1rem" onclick="plCopiarAnterior()">⧉ Copiar semana anterior</button>
+      <button class="btn-primary" style="width:auto;padding:.55rem 1rem;background:var(--success)" onclick="plCarregarSemana()">🔄 Actualizar</button>
+    </div>
+  </div>
+  <div style="display:flex;flex-wrap:wrap;gap:.5rem;margin-bottom:.8rem">
+    <span class="pl-pill" style="background:${sem.length ? '#fff7ed' : '#e6f9f3'};color:${sem.length ? '#b45309' : '#00795a'}">${sem.length ? `⚠ ${sem.length} sem horário` : '✓ Toda a gente tem horário'}</span>
+    <span class="pl-pill" style="background:${buracosTotal ? '#fef2f2' : '#e6f9f3'};color:${buracosTotal ? '#b91c1c' : '#00795a'}">${buracosTotal ? `⛔ ${buracosTotal / 2}h com lojas abertas sem ninguém` : '✓ Lojas sempre cobertas'}</span>
+    <span class="pl-pill" style="background:#fff;border:1px solid var(--gray-light);color:var(--text-muted);font-weight:500">Arrasta nomes para os horários · entre horários troca · ✕ ou arrastar para a lista retira · no telemóvel: toca no nome e depois no horário</span>
+  </div>
+  <div class="pl-cols" style="display:flex;gap:1rem;align-items:flex-start">
+    <div class="pl-side pl-lista" data-lista="1" style="flex:0 0 240px;max-width:260px;background:var(--white);border:1px solid var(--gray-light);border-radius:14px;padding:.8rem;display:flex;flex-direction:column;gap:.5rem;position:sticky;top:80px;max-height:calc(100vh - 100px);overflow:auto">
+      <div style="display:flex;justify-content:space-between;align-items:center"><b>Colaboradores</b>
+        <select class="form-input" style="width:auto;padding:.25rem .4rem;font-size:.72rem" onchange="PL.so=this.value;plRender()"><option value="lojas"${PL.so === 'lojas' ? ' selected' : ''}>Lojas</option><option value="todos"${PL.so === 'todos' ? ' selected' : ''}>Todos</option></select></div>
+      <div style="font-size:.68rem;font-weight:700;color:#b45309;text-transform:uppercase;letter-spacing:.06em">Sem horário (${sem.length})</div>
+      <div style="display:flex;flex-wrap:wrap;gap:4px">${sem.map(c => chip(c)).join('') || '<span style="font-size:.72rem;color:var(--text-muted)">Ninguém 🎉</span>'}</div>
+      <div style="font-size:.68rem;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:.06em;margin-top:.3rem">Com horário (${com.length})</div>
+      <div style="display:flex;flex-wrap:wrap;gap:4px">${com.map(c => chip(c, true)).join('')}</div>
+      ${aus.length ? `<div style="font-size:.68rem;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:.06em;margin-top:.3rem">Férias / ausentes</div>
+      <div style="display:flex;flex-wrap:wrap;gap:4px">${aus.map(c => { const f = PL.ferias.find(x => x.username === c.username); return `<span class="pl-chip aus">🏖 ${esc(c.nome)} · ${esc(String(f.dataInicio).slice(8, 10))}/${esc(String(f.dataInicio).slice(5, 7))}–${esc(String(f.dataFim).slice(8, 10))}/${esc(String(f.dataFim).slice(5, 7))}</span>`; }).join('')}</div>` : ''}
+      <div style="font-size:.68rem;color:var(--text-muted);margin-top:.3rem">Quem está de férias só parte da semana pode ter horário; nesses dias não conta na cobertura.</div>
+    </div>
+    <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:.8rem">
+      ${blocos || '<div class="panel" style="text-align:center;color:var(--text-muted)">Ainda não há horários-tipo. Cria o primeiro num local.</div>'}
+      <div style="display:flex;flex-wrap:wrap;gap:.8rem;font-size:.72rem;color:var(--text-muted);align-items:center">
+        <span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#dc2626"></span> ninguém</span>
+        <span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#f59e0b"></span> 1 pessoa</span>
+        <span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#0d9488"></span> 2 ou mais</span>
+        <span>· riscas = pausa · ⚡ = exceção nesse dia · "aberto" = das horas do 1.º ao último turno previsto nos horários do local</span>
+      </div>
+    </div>
+  </div>`;
+}
+
+function plDobrar(lid) { PL.aberto[lid] = PL.aberto[lid] === false; plRender(); }
+function plEscolher(u) { PL.sel = PL.sel === u ? null : u; plRender(); }
+function plTocar(hid) { if (PL.sel) { const u = PL.sel; PL.sel = null; plAtribuir(u, hid); } }
+
+async function plAtribuir(u, hid) {
+  const h = plHor(hid); if (!h) return;
+  const atual = plAtribDe(u);
+  if (atual && atual.horarioTipoId === hid) return;
+  const base = { acao: 'atribuirSemana', usernames: [u], localId: h.localId, horarioTipoId: hid, semanaInicio: PL.semana, repetir: null };
+  let r = await assApi({ ...base, decisoesConflito: atual ? [{ username: u, semanaInicio: PL.semana, accao: 'substituir' }] : [] });
+  // Arrastar = "quero esta pessoa neste horário": se o servidor ainda vir conflito, substitui.
+  if (!r.ok && r.conflitos && r.conflitos.length) r = await assApi({ ...base, decisoesConflito: r.conflitos.map(c => ({ username: c.username, semanaInicio: c.semanaInicio || PL.semana, accao: 'substituir' })) });
+  if (!r.ok) alert(r.erro || 'Não foi possível atribuir.');
+  await plCarregarSemana();
+}
+async function plRetirar(u) {
+  const a = plAtribDe(u); if (!a) return;
+  const r = await assApi({ acao: 'apagarAtribuicaoSemana', id: a.id });
+  if (!r.ok) alert(r.erro || 'Não foi possível retirar.');
+  await plCarregarSemana();
+}
+async function plCopiarAnterior() {
+  const ant = plDiaISO(PL.semana, -7);
+  const r = await assApi({ acao: 'listarAtribuicoesSemana', filtros: { semanaInicio: ant } });
+  if (!r.ok) { alert(r.erro || 'Erro ao ler a semana anterior.'); return; }
+  const porHorario = {};
+  (r.atribuicoes || []).forEach(a => { if (plHor(a.horarioTipoId) && !plAtribDe(a.username)) (porHorario[a.horarioTipoId] = porHorario[a.horarioTipoId] || []).push(a.username); });
+  const grupos = Object.entries(porHorario);
+  if (!grupos.length) { alert('Não há nada a copiar: a semana anterior não tem atribuições, ou toda a gente já tem horário nesta semana.'); return; }
+  const n = grupos.reduce((t, g) => t + g[1].length, 0);
+  if (!confirm(`Copiar ${n} atribuição(ões) da semana anterior? Quem já tem horário nesta semana fica como está.`)) return;
+  for (const [hid, usernames] of grupos) {
+    const h = plHor(hid);
+    await assApi({ acao: 'atribuirSemana', usernames, localId: h.localId, horarioTipoId: hid, semanaInicio: PL.semana, repetir: null,
+      decisoesConflito: usernames.map(u => ({ username: u, semanaInicio: PL.semana, accao: 'manter' })) });
+  }
+  await plCarregarSemana();
+}
+
+// ── Editor de horários-tipo (no próprio local) ───────────────────────────
+function plEditar(hid) {
+  if (PL.edit === hid) { PL.edit = null; plRender(); return; }
+  const h = plHor(hid); if (!h) return;
+  PL.edit = hid; PL.editDados = { id: hid, nome: h.nome, localId: h.localId };
+  PL_CAMPOS.forEach(c => { PL.editDados[c] = h[c] || ''; });
+  plRender();
+}
+function plNovo(lid) {
+  PL.edit = 'novo:' + lid; PL.editDados = { id: '', nome: '', localId: lid };
+  PL_CAMPOS.forEach(c => { PL.editDados[c] = ''; });
+  plRender();
+}
+function plEditorHtml(l, turnosLocal) {
+  const d = PL.editDados;
+  const ops = sel => `<option value="">— Folga —</option>` + turnosLocal.map(t => `<option value="${esc(t.id)}"${t.id === sel ? ' selected' : ''}>${esc(t.nome)} ${plHH(t.inicioMin)}–${plHH(t.fimMin)}</option>`).join('');
+  const usos = d.id ? PL.atrib.filter(a => a.horarioTipoId === d.id).length : 0;
+  return `<div onclick="event.stopPropagation()" style="border-top:1px solid var(--gray-light);padding-top:.5rem;display:flex;flex-direction:column;gap:.3rem">
+    <label style="font-size:.7rem;color:var(--text-muted)">Nome<input class="form-input" style="padding:.35rem .5rem;font-size:.8rem" value="${esc(d.nome)}" oninput="PL.editDados.nome=this.value" placeholder="Ex: H12"></label>
+    ${PL_CAMPOS.map((c, i) => `<label style="display:grid;grid-template-columns:32px 1fr;gap:.3rem;align-items:center;font-size:.72rem;font-weight:600">${PL_DIAS[i]}<select class="form-input" style="padding:.25rem .4rem;font-size:.72rem" onchange="PL.editDados['${c}']=this.value">${ops(d[c])}</select></label>`).join('')}
+    ${d.id ? `<div style="font-size:.66rem;color:#b45309">⚠ Alterar este horário muda-o em todas as semanas onde está atribuído${usos ? ` (esta semana: ${usos} pessoa(s))` : ''}.</div>` : ''}
+    <div style="display:flex;gap:.4rem;justify-content:flex-end"><button class="btn-sm" style="background:var(--gray-light)" onclick="PL.edit=null;plRender()">Cancelar</button><button class="btn-sm teal" style="background:var(--teal);color:#fff" onclick="plGuardarHorario()">Guardar</button></div>
+  </div>`;
+}
+async function plGuardarHorario() {
+  const d = PL.editDados; if (!d) return;
+  if (!String(d.nome).trim()) { alert('Dá um nome ao horário (ex: H12).'); return; }
+  const horario = { nome: String(d.nome).trim(), localId: d.localId };
+  PL_CAMPOS.forEach(c => { horario[c] = d[c] || ''; });
+  const r = d.id ? await assApi({ acao: 'editarHorarioTipoSemanal', id: d.id, horario }) : await assApi({ acao: 'criarHorarioTipoSemanal', horario });
+  if (!r.ok) { alert(r.erro || 'Não foi possível guardar.'); return; }
+  PL.edit = null; PL.editDados = null; HORARIOS_TIPO_CACHE = [];
+  await plCarregarHorarios();
+  plRender();
+}
+try { plInjetarSeparador(); } catch (_) {}
+
 function showGestaoTab(id, btn) {
   document.querySelectorAll('.gestao-panel').forEach(p=>p.classList.remove('active'));
   document.querySelectorAll('.gestao-tab').forEach(t=>t.classList.remove('active'));
@@ -1383,6 +1703,7 @@ function showGestaoTab(id, btn) {
   if (btn) btn.classList.add('active');
   if (id==='turnos') carregarTurnos();
   if (id==='avisos') carregarAvisosEquipa();
+  if (id==='planear') plAbrir();
   if (id==='balizas') carregarBalizas();
   if (id==='horarios') {
     const carregarHor=()=>{ popularSelectLocal('hor-local'); popularSelectLocal('at-local'); carregarHorariosTipo(); popularFiltrosAtribuicoes(); popularFiltrosExcecoes(); };
