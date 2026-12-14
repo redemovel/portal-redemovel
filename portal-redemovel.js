@@ -1526,19 +1526,28 @@ function plMinTrabalho(t) {
   return Math.max(0, dur - p);
 }
 // Horas programadas: semana visível e mês da semana (férias e exceções contam).
+// Férias: 8h por cada dia útil (seg–sex) de férias aprovadas dentro do mês.
+// Só o tipo "férias" (baixas, licenças e outros não entram).
+const PL_MIN_DIA_FERIAS = 480;
 function plHorasDe(u) {
-  let sem = 0, mes = 0;
+  let sem = 0, mes = 0, fer = 0;
   for (let i = 0; i < 7; i++) { const r = plTurnoDoDia(u, i); if (r) sem += plMinTrabalho(r.t); }
   const M = PL.mes;
-  if (M) for (let d = M.ini; d <= M.fim; d = plDiaISO(d, 1)) { const r = plTurnoNaData(u, d); if (r) mes += plMinTrabalho(r.t); }
-  return { sem, mes };
+  if (M) for (let d = M.ini; d <= M.fim; d = plDiaISO(d, 1)) {
+    const r = plTurnoNaData(u, d); if (r) mes += plMinTrabalho(r.t);
+    const f = plAusente(u, d), dow = new Date(d + 'T12:00:00').getDay();
+    if (f && (!f.tipo || f.tipo === 'ferias') && dow >= 1 && dow <= 5) fer += PL_MIN_DIA_FERIAS;
+  }
+  return { sem, mes, fer };
 }
 const plHorasTxt = m => { const h = Math.floor(m / 60), r = m % 60; return r ? h + 'h' + String(r).padStart(2, '0') : String(h); };
 function plEtiquetaHoras(u, escuro) {
-  const { sem, mes } = plHorasDe(u);
-  if (!sem && !mes) return '';
+  const { sem, mes, fer } = plHorasDe(u);
+  if (!sem && !mes && !fer) return '';
   const mesNome = PL.mes ? PL.mes.nome : 'mês';
-  return ` <span title="${plHorasTxt(sem)}h nesta semana · ${plHorasTxt(mes)}h programadas em ${esc(mesNome)}" style="font-weight:500;font-size:.7rem;color:${escuro ? '#fff' : '#3f5f5f'}">${plHorasTxt(sem)} de ${plHorasTxt(mes)}h</span>`;
+  const total = fer ? `(${plHorasTxt(mes)}+${plHorasTxt(fer)}) ${plHorasTxt(mes + fer)}h` : `${plHorasTxt(mes)}h`;
+  const dica = `${plHorasTxt(sem)}h nesta semana · ${plHorasTxt(mes)}h de trabalho programadas em ${mesNome}` + (fer ? ` + ${plHorasTxt(fer)}h de férias (${fer / PL_MIN_DIA_FERIAS} dia(s) útil(eis) × 8h) = ${plHorasTxt(mes + fer)}h` : '');
+  return ` <span title="${esc(dica)}" style="font-weight:500;font-size:.7rem;color:${escuro ? '#fff' : '#3f5f5f'}">${plHorasTxt(sem)} de ${total}</span>`;
 }
 function plPausas(t) {
   return [1, 2, 3].map(k => { const a = t['pausa' + k + 'InicioMin'], b = t['pausa' + k + 'FimMin']; return (a !== '' && a != null && b !== '' && b != null && Number(b) > Number(a)) ? [Number(a), Number(b)] : null; }).filter(Boolean);
