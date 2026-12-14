@@ -1461,19 +1461,38 @@ async function plCarregarHorarios() {
   const r = await assApi({ acao: 'listarHorariosTipoSemanal' });
   if (r.ok) PL.horarios = r.horarios.filter(h => String(h.ativo).toUpperCase() !== 'FALSE');
 }
+// Mês "da semana" = mês da quinta-feira (regra ISO): é o total mensal que
+// aparece na etiqueta de cada pessoa ("40 de 160h"). Para o calcular lêem-se
+// as atribuições de todas as semanas que tocam esse mês (guardadas em
+// PL.atribSem; só a semana visível é relida depois de cada alteração).
+function plMesDaSemana(seg) {
+  const q = plDiaISO(seg, 3), ini = q.slice(0, 8) + '01';
+  const d = new Date(ini + 'T12:00:00'); d.setMonth(d.getMonth() + 1); d.setDate(0);
+  const fim = q.slice(0, 8) + String(d.getDate()).padStart(2, '0');
+  const semanas = []; for (let m = segundaFeira(new Date(ini + 'T12:00:00')); m <= fim; m = plDiaISO(m, 7)) semanas.push(m);
+  return { ini, fim, semanas, nome: d.toLocaleDateString('pt-PT', { month: 'long' }) };
+}
 async function plCarregarSemana() {
-  const seg = PL.semana, dom = plDiaISO(seg, 6);
-  const anos = [...new Set([seg.slice(0, 4), dom.slice(0, 4)])];
-  const [ra, re, ...rf] = await Promise.all([
+  const seg = PL.semana, dom = plDiaISO(seg, 6), mes = plMesDaSemana(seg);
+  if (!PL.atribSem || PL.atribSemMes !== mes.ini) { PL.atribSem = {}; PL.atribSemMes = mes.ini; }
+  const de = mes.ini < seg ? mes.ini : seg, ate = mes.fim > dom ? mes.fim : dom;
+  const anos = [...new Set([de.slice(0, 4), ate.slice(0, 4)])];
+  const outras = mes.semanas.filter(m => m !== seg && !PL.atribSem[m]);
+  const [ra, re, ...resto] = await Promise.all([
     assApi({ acao: 'listarAtribuicoesSemana', filtros: { semanaInicio: seg } }),
     assApi({ acao: 'listarExcecoesDia', filtros: {} }),
     ...anos.map(ano => assApi({ acao: 'listarFerias', filtros: { estado: 'aprovado', ano } })),
+    ...outras.map(m => assApi({ acao: 'listarAtribuicoesSemana', filtros: { semanaInicio: m } })),
   ]);
   if (!ra.ok) { document.getElementById('pl-raiz').innerHTML = `<div style="color:var(--danger);padding:1rem">${esc(ra.erro || 'Erro ao carregar a semana.')}</div>`; return; }
   PL.atrib = ra.atribuicoes || [];
-  PL.excecoes = re.ok ? (re.excecoes || []).filter(e => e.data >= seg && e.data <= dom) : [];
+  PL.atribSem[seg] = PL.atrib;
+  const rf = resto.slice(0, anos.length), rs = resto.slice(anos.length);
+  outras.forEach((m, k) => { if (rs[k] && rs[k].ok) PL.atribSem[m] = rs[k].atribuicoes || []; });
+  PL.mes = mes;
+  PL.excecoes = re.ok ? (re.excecoes || []).filter(e => e.data >= de && e.data <= ate) : [];
   const fer = []; rf.forEach(r => { if (r.ok) (r.ferias || []).forEach(f => fer.push(f)); });
-  PL.ferias = fer.filter(f => f.estado === 'aprovado' && String(f.dataFim).slice(0, 10) >= seg && String(f.dataInicio).slice(0, 10) <= dom);
+  PL.ferias = fer.filter(f => f.estado === 'aprovado' && String(f.dataFim).slice(0, 10) >= de && String(f.dataInicio).slice(0, 10) <= ate);
   plRender();
 }
 
@@ -1485,15 +1504,41 @@ function plAusente(u, data) {
   return PL.ferias.find(f => f.username === u && String(f.dataInicio).slice(0, 10) <= data && String(f.dataFim).slice(0, 10) >= data) || null;
 }
 // Turno real de uma pessoa num dia: férias > exceção do dia > horário da semana.
-function plTurnoDoDia(u, i) {
-  const data = plDiaISO(PL.semana, i);
+function plTurnoDoDia(u, i) { return plTurnoNaData(u, plDiaISO(PL.semana, i)); }
+function plTurnoNaData(u, data) {
   if (plAusente(u, data)) return null;
   const ex = PL.excecoes.find(e => e.username === u && e.data === data);
   if (ex) { const t = plTurno(ex.turnoTipoId); return plTrabalha(t) ? { t, exc: true } : null; }
-  const a = plAtribDe(u); if (!a) return null;
+  const seg = segundaFeira(new Date(data + 'T12:00:00'));
+  const lista = seg === PL.semana ? PL.atrib : ((PL.atribSem || {})[seg] || []);
+  const a = lista.find(x => x.username === u); if (!a) return null;
   const h = plHor(a.horarioTipoId); if (!h) return null;
+  const i = (new Date(data + 'T12:00:00').getDay() + 6) % 7;
   const t = plTurno(h[PL_CAMPOS[i]]);
   return plTrabalha(t) ? { t, exc: false } : null;
+}
+// Minutos de trabalho de um turno: duração − pausas; turnos com mais de 6h
+// descontam pelo menos 1h (a mesma regra da pausa mínima do registo de ponto).
+function plMinTrabalho(t) {
+  const dur = Number(t.fimMin) - Number(t.inicioMin);
+  let p = plPausas(t).reduce((s, [a, b]) => s + (b - a), 0);
+  if (dur > 360) p = Math.max(p, 60);
+  return Math.max(0, dur - p);
+}
+// Horas programadas: semana visível e mês da semana (férias e exceções contam).
+function plHorasDe(u) {
+  let sem = 0, mes = 0;
+  for (let i = 0; i < 7; i++) { const r = plTurnoDoDia(u, i); if (r) sem += plMinTrabalho(r.t); }
+  const M = PL.mes;
+  if (M) for (let d = M.ini; d <= M.fim; d = plDiaISO(d, 1)) { const r = plTurnoNaData(u, d); if (r) mes += plMinTrabalho(r.t); }
+  return { sem, mes };
+}
+const plHorasTxt = m => { const h = Math.floor(m / 60), r = m % 60; return r ? h + 'h' + String(r).padStart(2, '0') : String(h); };
+function plEtiquetaHoras(u, escuro) {
+  const { sem, mes } = plHorasDe(u);
+  if (!sem && !mes) return '';
+  const mesNome = PL.mes ? PL.mes.nome : 'mês';
+  return ` <span title="${plHorasTxt(sem)}h nesta semana · ${plHorasTxt(mes)}h programadas em ${esc(mesNome)}" style="font-weight:500;font-size:.7rem;color:${escuro ? '#fff' : '#3f5f5f'}">${plHorasTxt(sem)} de ${plHorasTxt(mes)}h</span>`;
 }
 function plPausas(t) {
   return [1, 2, 3].map(k => { const a = t['pausa' + k + 'InicioMin'], b = t['pausa' + k + 'FimMin']; return (a !== '' && a != null && b !== '' && b != null && Number(b) > Number(a)) ? [Number(a), Number(b)] : null; }).filter(Boolean);
@@ -1515,7 +1560,7 @@ function plRender() {
   const chip = (c, extra) => {
     const a = plAtribDe(c.username), h = a ? plHor(a.horarioTipoId) : null;
     const cls = PL.sel === c.username ? 'sel' : (a ? '' : 'sem');
-    return `<span class="pl-chip ${cls}" draggable="true" data-u="${esc(c.username)}" onclick="plEscolher('${esc(c.username)}')" title="${esc(c.role || '')}">${esc(c.nome)}${extra && h ? ` <span style="color:${PL.sel === c.username ? '#fff' : 'var(--text-muted)'};font-weight:500;font-size:.7rem">· ${esc(h.nome)} · ${esc((LOCAIS_CACHE.find(l => l.id === h.localId) || {}).nome || h.localId)}</span>` : ''}</span>`;
+    return `<span class="pl-chip ${cls}" draggable="true" data-u="${esc(c.username)}" onclick="plEscolher('${esc(c.username)}')" title="${esc(c.role || '')}">${esc(c.nome)}${plEtiquetaHoras(c.username, PL.sel === c.username)}${extra && h ? ` <span style="color:${PL.sel === c.username ? '#fff' : 'var(--text-muted)'};font-weight:500;font-size:.7rem">· ${esc(h.nome)} · ${esc((LOCAIS_CACHE.find(l => l.id === h.localId) || {}).nome || h.localId)}</span>` : ''}</span>`;
   };
   // Locais com horários-tipo, pela ordem do portal.
   const locais = LOCAIS_CACHE.filter(l => PL.horarios.some(h => h.localId === l.id));
@@ -1531,7 +1576,7 @@ function plRender() {
         <div style="display:flex;justify-content:space-between;align-items:center;gap:.4rem"><b style="font-size:.88rem">${esc(h.nome)}</b>
           <button class="btn-sm teal" onclick="event.stopPropagation();plEditar('${esc(h.id)}')">${PL.edit === h.id ? '✕ Fechar' : '✎ Editar'}</button></div>
         <div style="font-size:.7rem;color:var(--text-muted);line-height:1.35">${esc(resumo)}</div>${editor}
-        <div style="display:flex;flex-wrap:wrap;gap:4px">${nos.map(a => `<span class="pl-chip" draggable="true" data-u="${esc(a.username)}" style="background:${plCor(a.username)};padding:3px 3px 3px 9px" onclick="event.stopPropagation()">${esc(plNome(a.username))}<button class="pl-x" title="Retirar" onclick="event.stopPropagation();plRetirar('${esc(a.username)}')">✕</button></span>`).join('') || '<span style="font-size:.72rem;color:#9ab0b0">Larga aqui um nome</span>'}</div>
+        <div style="display:flex;flex-wrap:wrap;gap:4px">${nos.map(a => `<span class="pl-chip" draggable="true" data-u="${esc(a.username)}" style="background:${plCor(a.username)};padding:3px 3px 3px 9px" onclick="event.stopPropagation()">${esc(plNome(a.username))}${plEtiquetaHoras(a.username)}<button class="pl-x" title="Retirar" onclick="event.stopPropagation();plRetirar('${esc(a.username)}')">✕</button></span>`).join('') || '<span style="font-size:.72rem;color:#9ab0b0">Larga aqui um nome</span>'}</div>
       </div>`;
     }).join('');
     const novo = PL.edit === 'novo:' + l.id
