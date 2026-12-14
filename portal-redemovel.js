@@ -1401,6 +1401,9 @@ try { avisosInjetarSeparador(); } catch (_) {}
 // O separador e o painel são acrescentados aqui (não estão no HTML do GAS).
 const PL_DIAS = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
 const PL_CAMPOS = ['turnoSeg', 'turnoTer', 'turnoQua', 'turnoQui', 'turnoSex', 'turnoSab', 'turnoDom'];
+// Locais que fecham ao almoço (Escritório SJM, Escritório Coimbra, Liberdade,
+// Arouca, OAZ): a hora de almoço não conta como "loja sem ninguém".
+const PL_FECHA_ALMOCO = ['ESJ', 'ECO', 'LLI', 'LAR', 'LOA'];
 const PL_CORES = ['#99f6e4', '#bfdbfe', '#fde68a', '#fbcfe8', '#c7d2fe', '#bbf7d0', '#fed7aa', '#ddd6fe', '#a5f3fc', '#fecaca', '#d9f99d', '#e9d5ff'];
 const PL = { semana: null, turnos: [], horarios: [], atrib: [], excecoes: [], ferias: [], sel: null, drag: null, edit: null, editDados: null, so: 'lojas', aberto: {} };
 
@@ -1472,12 +1475,17 @@ async function plCarregarHorarios() {
 // aparece na etiqueta de cada pessoa ("40 de 160h"). Para o calcular lêem-se
 // as atribuições de todas as semanas que tocam esse mês (guardadas em
 // PL.atribSem; só a semana visível é relida depois de cada alteração).
+// 2026-12-14: o período dos contadores é de 26 a 25 (o mesmo que a contagem
+// para mudança de turnos), não o mês civil. Uma semana pertence ao período
+// que contém a sua quinta-feira.
 function plMesDaSemana(seg) {
-  const q = plDiaISO(seg, 3), ini = q.slice(0, 8) + '01';
-  const d = new Date(ini + 'T12:00:00'); d.setMonth(d.getMonth() + 1); d.setDate(0);
-  const fim = q.slice(0, 8) + String(d.getDate()).padStart(2, '0');
+  const q = new Date(plDiaISO(seg, 3) + 'T12:00:00');
+  const a = new Date(q); if (q.getDate() < 26) a.setMonth(a.getMonth() - 1); a.setDate(26);
+  const b = new Date(a); b.setDate(1); b.setMonth(b.getMonth() + 1); b.setDate(25);
+  const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const ini = iso(a), fim = iso(b);
   const semanas = []; for (let m = segundaFeira(new Date(ini + 'T12:00:00')); m <= fim; m = plDiaISO(m, 7)) semanas.push(m);
-  return { ini, fim, semanas, nome: d.toLocaleDateString('pt-PT', { month: 'long' }) };
+  return { ini, fim, semanas, nome: `${ini.slice(8)}/${ini.slice(5, 7)} a ${fim.slice(8)}/${fim.slice(5, 7)}` };
 }
 async function plCarregarSemana() {
   const seg = PL.semana, dom = plDiaISO(seg, 6), mes = plMesDaSemana(seg);
@@ -1533,8 +1541,8 @@ function plMinTrabalho(t) {
   return Math.max(0, dur - p);
 }
 // Horas programadas: semana visível e mês da semana (férias e exceções contam).
-// Férias: 8h por cada dia útil (seg–sex) de férias aprovadas dentro do mês.
-// Só o tipo "férias" (baixas, licenças e outros não entram).
+// Férias e baixas médicas: 8h por cada dia útil (seg–sex) aprovado dentro do
+// período (26 a 25). Licenças e "outro" não entram.
 const PL_MIN_DIA_FERIAS = 480;
 function plHorasDe(u) {
   let sem = 0, mes = 0, fer = 0;
@@ -1543,7 +1551,7 @@ function plHorasDe(u) {
   if (M) for (let d = M.ini; d <= M.fim; d = plDiaISO(d, 1)) {
     const r = plTurnoNaData(u, d); if (r) mes += plMinTrabalho(r.t);
     const f = plAusente(u, d), dow = new Date(d + 'T12:00:00').getDay();
-    if (f && (!f.tipo || f.tipo === 'ferias') && dow >= 1 && dow <= 5) fer += PL_MIN_DIA_FERIAS;
+    if (f && (!f.tipo || f.tipo === 'ferias' || f.tipo === 'baixa_medica') && dow >= 1 && dow <= 5) fer += PL_MIN_DIA_FERIAS;
   }
   return { sem, mes, fer };
 }
@@ -1551,9 +1559,9 @@ const plHorasTxt = m => { const h = Math.floor(m / 60), r = m % 60; return r ? h
 function plEtiquetaHoras(u, escuro) {
   const { sem, mes, fer } = plHorasDe(u);
   if (!sem && !mes && !fer) return '';
-  const mesNome = PL.mes ? PL.mes.nome : 'mês';
+  const mesNome = PL.mes ? 'o período ' + PL.mes.nome : 'o período';
   const total = fer ? `(${plHorasTxt(mes)}+${plHorasTxt(fer)}) ${plHorasTxt(mes + fer)}h` : `${plHorasTxt(mes)}h`;
-  const dica = `${plHorasTxt(sem)}h nesta semana · ${plHorasTxt(mes)}h de trabalho programadas em ${mesNome}` + (fer ? ` + ${plHorasTxt(fer)}h de férias (${fer / PL_MIN_DIA_FERIAS} dia(s) útil(eis) × 8h) = ${plHorasTxt(mes + fer)}h` : '');
+  const dica = `${plHorasTxt(sem)}h nesta semana · ${plHorasTxt(mes)}h de trabalho programadas n${mesNome}` + (fer ? ` + ${plHorasTxt(fer)}h de férias/baixa (${fer / PL_MIN_DIA_FERIAS} dia(s) útil(eis) × 8h) = ${plHorasTxt(mes + fer)}h` : '');
   return ` <span title="${esc(dica)}" style="font-weight:500;font-size:.7rem;color:${escuro ? '#fff' : '#3f5f5f'}">${plHorasTxt(sem)} de ${total}</span>`;
 }
 function plPausas(t) {
@@ -1601,13 +1609,19 @@ function plRender() {
       : `<button onclick="plNovo('${esc(l.id)}')" style="border:2px dashed #cfdede;border-radius:10px;background:transparent;color:var(--teal);font-weight:700;min-height:60px;cursor:pointer;font-family:inherit">+ Novo horário</button>`;
     // Cobertura
     let buracos = 0;
+    const fechaAlmoco = PL_FECHA_ALMOCO.includes(l.id);
     const dias = PL_DIAS.map((dia, i) => {
       const doDia = hs.map(h => plTurno(h[PL_CAMPOS[i]])).filter(plTrabalha);
       const pessoas = [];
       COLABORADORES_CACHE.forEach(c => { const r = plTurnoDoDia(c.username, i); if (r && r.t.localId === l.id) pessoas.push({ u: c.username, ...r }); });
       const ini = Math.min(...doDia.map(t => Number(t.inicioMin)), ...pessoas.map(p => Number(p.t.inicioMin)));
       const fim = Math.max(...doDia.map(t => Number(t.fimMin)), ...pessoas.map(p => Number(p.t.fimMin)));
-      return { dia, i, pessoas, ini, fim, aberto: isFinite(ini) && fim > ini };
+      // Locais que fecham ao almoço: meia hora entre 11h30 e 15h30 em que nenhum
+      // turno previsto (horários do local + pessoas do dia) está a trabalhar =
+      // loja fechada, não conta como "sem ninguém".
+      const ts = doDia.concat(pessoas.map(p => p.t));
+      const fechado = x => fechaAlmoco && x >= 690 && x < 930 && !ts.some(t => x >= Number(t.inicioMin) && x < Number(t.fimMin) && !plPausas(t).some(([a, b]) => x >= a && x < b));
+      return { dia, i, pessoas, ini, fim, fechado, aberto: isFinite(ini) && fim > ini };
     });
     const abertos = dias.filter(d => d.aberto);
     const A = abertos.length ? Math.min(...abertos.map(d => d.ini)) : 600, F = abertos.length ? Math.max(...abertos.map(d => d.fim)) : 1140;
@@ -1618,6 +1632,7 @@ function plRender() {
       let slots = '';
       for (let x = A; x < F; x += 30) {
         if (x < d.ini || x >= d.fim) { slots += `<span class="pl-slot" style="background:#eef3f3"></span>`; continue; }
+        if (d.fechado(x)) { slots += `<span class="pl-slot" title="${d.dia} ${plHH(x)}: fechado ao almoço" style="background:#cbd5d5;color:#5a7878">🍽</span>`; continue; }
         const n = d.pessoas.filter(p => x >= Number(p.t.inicioMin) && x < Number(p.t.fimMin) && !plPausas(p.t).some(([a, b]) => x >= a && x < b)).length;
         if (!n) buracos++;
         slots += `<span class="pl-slot" title="${d.dia} ${plHH(x)}: ${n} pessoa(s)" style="background:${n === 0 ? '#dc2626' : n === 1 ? '#f59e0b' : '#0d9488'}">${n || ''}</span>`;
@@ -1676,7 +1691,7 @@ function plRender() {
         <span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#dc2626"></span> ninguém</span>
         <span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#f59e0b"></span> 1 pessoa</span>
         <span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#0d9488"></span> 2 ou mais</span>
-        <span>· riscas = pausa · ⚡ = exceção nesse dia · "aberto" = das horas do 1.º ao último turno previsto nos horários do local</span>
+        <span>· riscas = pausa · ⚡ = exceção nesse dia · 🍽 = fechado ao almoço · "aberto" = das horas do 1.º ao último turno previsto nos horários do local · contadores: período de 26 a 25, com férias e baixas a 8h por dia útil</span>
       </div>
     </div>
   </div>`;
