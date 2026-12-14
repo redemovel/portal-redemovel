@@ -1300,6 +1300,13 @@ let ATRIBUICOES_CACHE = []; // última lista devolvida por carregarAtribuicoes (
 let FERIAS_CACHE = [];
 let MINHAS_FERIAS_CACHE = [];
 let TURNOS_CACHE = [];
+// 2026-12-14: TURNOS_TODOS inclui os turnos desativados (ativo:false). Um
+// horário-tipo pode continuar a apontar para um turno desativado — o registo
+// de ponto e o Gantt usam-no na mesma — por isso as vistas de horários têm de
+// o mostrar (⚠) em vez de parecer folga. TURNOS_CACHE = só os ativos (listas
+// de escolha).
+let TURNOS_TODOS = [];
+const turnoPorId = id => TURNOS_TODOS.find(x => x.id === id) || TURNOS_CACHE.find(x => x.id === id) || null;
 let HORARIOS_TIPO_CACHE = [];
 let MAPA_CACHE = null;
 let APROVACOES_CACHE = [];
@@ -1452,7 +1459,7 @@ async function plAbrir() {
   const tarefas = [];
   if (!LOCAIS_CACHE.length) tarefas.push(carregarLocaisCache());
   if (!COLABORADORES_CACHE.length) tarefas.push(carregarColaboradoresCache());
-  tarefas.push(assApi({ acao: 'listarTurnosTipo' }).then(r => { if (r.ok) PL.turnos = r.turnos; }));
+  tarefas.push(assApi({ acao: 'listarTurnosTipo', incluirInativos: true }).then(r => { if (r.ok) PL.turnos = r.turnos; }));
   tarefas.push(plCarregarHorarios());
   await Promise.all(tarefas);
   await plCarregarSemana();
@@ -1576,15 +1583,16 @@ function plRender() {
   let buracosTotal = 0;
   const blocos = locais.map(l => {
     const hs = PL.horarios.filter(h => h.localId === l.id).sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt', { numeric: true }));
-    const turnosLocal = PL.turnos.filter(t => t.localId === l.id && plTrabalha(t) && String(t.ativo).toUpperCase() !== 'FALSE');
+    const turnosLocal = PL.turnos.filter(t => t.localId === l.id && plTrabalha(t) && t.ativo !== false && String(t.ativo).toUpperCase() !== 'FALSE');
     const cards = hs.map(h => {
       const nos = PL.atrib.filter(a => a.horarioTipoId === h.id);
-      const resumo = PL_CAMPOS.map((c, i) => { const t = plTurno(h[c]); return plTrabalha(t) ? `${PL_DIAS[i]} ${plHH(t.inicioMin)}–${plHH(t.fimMin)}` : null; }).filter(Boolean).join(' · ') || 'Só folgas';
+      const resumo = PL_CAMPOS.map((c, i) => { const t = plTurno(h[c]); return plTrabalha(t) ? `${PL_DIAS[i]} ${plHH(t.inicioMin)}–${plHH(t.fimMin)}${t.ativo === false ? ' ⚠' : ''}` : null; }).filter(Boolean).join(' · ') || 'Só folgas';
+      const temOff = PL_CAMPOS.some(c => { const t = plTurno(h[c]); return t && t.ativo === false; });
       const editor = PL.edit === h.id ? plEditorHtml(l, turnosLocal) : '';
       return `<div class="pl-card" data-h="${esc(h.id)}" onclick="plTocar('${esc(h.id)}')">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:.4rem"><b style="font-size:.88rem">${esc(h.nome)}</b>
           <button class="btn-sm teal" onclick="event.stopPropagation();plEditar('${esc(h.id)}')">${PL.edit === h.id ? '✕ Fechar' : '✎ Editar'}</button></div>
-        <div style="font-size:.7rem;color:var(--text-muted);line-height:1.35">${esc(resumo)}</div>${editor}
+        <div style="font-size:.7rem;color:var(--text-muted);line-height:1.35">${esc(resumo)}</div>${temOff ? '<div style="font-size:.66rem;color:#b45309">⚠ usa um turno desativado (conta na mesma no registo de ponto)</div>' : ''}${editor}
         <div style="display:flex;flex-wrap:wrap;gap:4px">${nos.map(a => `<span class="pl-chip" draggable="true" data-u="${esc(a.username)}" style="background:${plCor(a.username)};padding:3px 3px 3px 9px" onclick="event.stopPropagation()">${esc(plNome(a.username))}${plEtiquetaHoras(a.username)}<button class="pl-x" title="Retirar" onclick="event.stopPropagation();plRetirar('${esc(a.username)}')">✕</button></span>`).join('') || '<span style="font-size:.72rem;color:#9ab0b0">Larga aqui um nome</span>'}</div>
       </div>`;
     }).join('');
@@ -1728,7 +1736,7 @@ function plNovo(lid) {
 }
 function plEditorHtml(l, turnosLocal) {
   const d = PL.editDados;
-  const ops = sel => `<option value="">— Folga —</option>` + turnosLocal.map(t => `<option value="${esc(t.id)}"${t.id === sel ? ' selected' : ''}>${esc(t.nome)} ${plHH(t.inicioMin)}–${plHH(t.fimMin)}</option>`).join('');
+  const ops = sel => `<option value="">— Folga —</option>` + (sel && !turnosLocal.some(t => t.id === sel) ? (t => `<option value="${esc(sel)}" selected>⚠ ${t ? `${esc(t.nome)} ${plHH(t.inicioMin)}–${plHH(t.fimMin)} (desativado)` : 'turno inexistente'}</option>`)(plTurno(sel)) : '') + turnosLocal.map(t => `<option value="${esc(t.id)}"${t.id === sel ? ' selected' : ''}>${esc(t.nome)} ${plHH(t.inicioMin)}–${plHH(t.fimMin)}</option>`).join('');
   const usos = d.id ? PL.atrib.filter(a => a.horarioTipoId === d.id).length : 0;
   return `<div onclick="event.stopPropagation()" style="border-top:1px solid var(--gray-light);padding-top:.5rem;display:flex;flex-direction:column;gap:.3rem">
     <label style="font-size:.7rem;color:var(--text-muted)">Nome<input class="form-input" style="padding:.35rem .5rem;font-size:.8rem" value="${esc(d.nome)}" oninput="PL.editDados.nome=this.value" placeholder="Ex: H12"></label>
@@ -2097,9 +2105,12 @@ function popularColaboradoresSelect(id) {
 //  TURNOS TIPO
 // ═══════════════════════════════════════
 async function carregarTurnos() {
-  const r=await assApi({acao:'listarTurnosTipo'}); if (!r.ok) return;
-  TURNOS_CACHE=r.turnos;
+  const r=await assApi({acao:'listarTurnosTipo',incluirInativos:true}); if (!r.ok) return;
+  TURNOS_TODOS=r.turnos;
+  TURNOS_CACHE=r.turnos.filter(t=>t.ativo!==false);
+  r.turnos=TURNOS_CACHE;
   const lista=document.getElementById('lista-turnos');
+  if (!lista) return;
   if (!r.turnos.length) { lista.innerHTML='<div style="text-align:center;padding:1.5rem;color:var(--text-muted)">Sem turnos criados.</div>'; return; }
   lista.innerHTML=`<table class="tbl"><thead><tr><th>Nome</th><th>Local</th><th>Início</th><th>Fim</th><th>Pausas</th><th></th></tr></thead><tbody>${r.turnos.map(t=>{const loc=LOCAIS_CACHE.find(l=>l.id===t.localId);const pausas=[t.pausa1Label,t.pausa2Label,t.pausa3Label].filter(Boolean).join(', ')||'—';return `<tr><td style="font-weight:700">${esc(t.nome)}</td><td>${esc(loc?.nome)||'—'}</td><td style="color:var(--teal);font-weight:600">${minParaHora(t.inicioMin)}</td><td style="color:var(--teal);font-weight:600">${minParaHora(t.fimMin)}</td><td style="font-size:.78rem;color:var(--text-muted)">${esc(pausas)}</td><td><button class="btn-sm teal" onclick="editarTurno('${t.id}')">✎</button> <button class="btn-sm danger" onclick="apagarTurno('${t.id}')">✕</button></td></tr>`;}).join('')}</tbody></table>`;
 }
@@ -2202,14 +2213,14 @@ async function apagarBaliza(id) {
 //  HORÁRIOS TIPO SEMANAIS
 // ═══════════════════════════════════════
 async function carregarHorariosTipo() {
-  if (!TURNOS_CACHE.length) await carregarTurnos();
+  if (!TURNOS_TODOS.length) await carregarTurnos();
   const localId=document.getElementById('hor-local').value;
   const r=await assApi({acao:'listarHorariosTipoSemanal',localId:localId||undefined}); if (!r.ok) return;
   HORARIOS_TIPO_CACHE=r.horarios;
   const lista=document.getElementById('lista-horarios-tipo');
   if (!r.horarios.length) { lista.innerHTML='<div style="text-align:center;padding:1.5rem;color:var(--text-muted)">Sem horários tipo criados. Crie o primeiro.</div>'; return; }
   const DIAS=['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'], CAMPOS=['turnoSeg','turnoTer','turnoQua','turnoQui','turnoSex','turnoSab','turnoDom'];
-  lista.innerHTML=`<table class="tbl"><thead><tr><th>Nome</th><th>Seg</th><th>Ter</th><th>Qua</th><th>Qui</th><th>Sex</th><th>Sáb</th><th>Dom</th><th></th></tr></thead><tbody>${r.horarios.map(h=>{const celulas=CAMPOS.map(c=>{const t=TURNOS_CACHE.find(x=>x.id===h[c]);return `<td style="font-size:.75rem">${t?`<span style="background:var(--teal-pale);color:var(--teal);border-radius:5px;padding:2px 6px;font-weight:600">${minParaHora(t.inicioMin)}–${minParaHora(t.fimMin)}</span>`:'<span style="color:var(--gray-mid)">—</span>'}</td>`;}).join('');return `<tr><td style="font-weight:700">${esc(h.nome)}</td>${celulas}<td><button class="btn-sm teal" onclick="editarHorarioTipo('${h.id}')">✎</button> <button class="btn-sm danger" onclick="apagarHorarioTipo('${h.id}')">✕</button></td></tr>`;}).join('')}</tbody></table>`;
+  lista.innerHTML=`<table class="tbl"><thead><tr><th>Nome</th><th>Seg</th><th>Ter</th><th>Qua</th><th>Qui</th><th>Sex</th><th>Sáb</th><th>Dom</th><th></th></tr></thead><tbody>${r.horarios.map(h=>{const celulas=CAMPOS.map(c=>{const t=h[c]?turnoPorId(h[c]):null;const off=t&&t.ativo===false;return `<td style="font-size:.75rem">${t?`<span ${off?`title="Turno '${esc(t.nome)}' está desativado, mas este horário ainda o usa (o registo de ponto e o Gantt contam-no). Escolhe um turno ativo ou mantém-no."`:''} style="background:${off?'#fff7ed':'var(--teal-pale)'};color:${off?'#b45309':'var(--teal)'};border-radius:5px;padding:2px 6px;font-weight:600">${off?'⚠ ':''}${minParaHora(t.inicioMin)}–${minParaHora(t.fimMin)}</span>`:(h[c]?'<span title="Turno inexistente" style="color:var(--danger);font-weight:700">⚠ ?</span>':'<span style="color:var(--gray-mid)">—</span>')}</td>`;}).join('');return `<tr><td style="font-weight:700">${esc(h.nome)}</td>${celulas}<td><button class="btn-sm teal" onclick="editarHorarioTipo('${h.id}')">✎</button> <button class="btn-sm danger" onclick="apagarHorarioTipo('${h.id}')">✕</button></td></tr>`;}).join('')}</tbody></table>`;
 }
 
 async function popularHorariosTipoSelect(selectId) {
@@ -2241,8 +2252,11 @@ function editarHorarioTipo(id) {
   document.getElementById('modal-ht-titulo').textContent='Editar Horário Tipo Semanal';
   document.getElementById('ht-id').value=id; document.getElementById('ht-nome').value=h.nome; document.getElementById('ht-err').style.display='none';
   popularSelectLocal('ht-local');
-  const aplicar=()=>{ popularTurnosNosSelects('ht-'); ['Seg','Ter','Qua','Qui','Sex','Sab','Dom'].forEach(d=>{const el=document.getElementById(`ht-turno${d}`);if(el)el.value=h[`turno${d}`]||'';}); document.getElementById('ht-local').value=h.localId; };
-  if (!TURNOS_CACHE.length) carregarTurnos().then(aplicar); else aplicar();
+  const aplicar=()=>{ popularTurnosNosSelects('ht-'); ['Seg','Ter','Qua','Qui','Sex','Sab','Dom'].forEach(d=>{const el=document.getElementById(`ht-turno${d}`);if(!el)return;const v=h[`turno${d}`]||'';
+    // Turno desativado/inexistente: acrescenta-o à lista para não virar "Folga" sem querer ao guardar.
+    if (v && ![...el.options].some(o=>o.value===v)) { const t=turnoPorId(v); el.insertAdjacentHTML('beforeend',`<option value="${esc(v)}">⚠ ${t?`${esc(t.nome)} (${minParaHora(t.inicioMin)}–${minParaHora(t.fimMin)}) — desativado`:'turno inexistente'}</option>`); }
+    el.value=v;}); document.getElementById('ht-local').value=h.localId; };
+  if (!TURNOS_TODOS.length) carregarTurnos().then(aplicar); else aplicar();
   document.getElementById('modal-horario-tipo').classList.add('open');
 }
 
