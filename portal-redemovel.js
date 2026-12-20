@@ -3981,7 +3981,15 @@ async function carregarConfirmacoesRegras() {
     if (document.getElementById('cores-marca')) return;
     const st = document.createElement('style');
     st.id = 'cores-marca';
-    st.textContent = ':root{--teal:#0b8e98;--teal-dark:#087680;--teal-light:#12d6e0;--teal-pale:#e2f9fb;--off-white:#f3fbfc;--gray-light:#e4f0f1;}';
+    // 2026-12-20 (escala do ecrã): .main-content tem width:100% + padding de
+    // 2rem sem box-sizing — em ecrãs com menos de ~1470px de largura útil
+    // (portátil, ou zoom/escala do Windows a 125%) ficava 64px mais larga do
+    // que a janela e cortava à direita os separadores e os cartões de Gestão.
+    st.textContent = ':root{--teal:#0b8e98;--teal-dark:#087680;--teal-light:#12d6e0;--teal-pale:#e2f9fb;--off-white:#f3fbfc;--gray-light:#e4f0f1;}'
+      + '.main-content{box-sizing:border-box;}'
+      // Barra de cima em ecrãs estreitos: menos folga nos botões e sem o
+      // relógio, para o "Sair" não sair do ecrã.
+      + '@media(max-width:1280px){.topbar{padding:0 1rem}.topbar-left{gap:1rem}.nav-item{padding:.45rem .55rem;font-size:.8rem}.topbar-clock{display:none}.topbar-right{gap:.75rem}}';
     document.head.appendChild(st);
   } catch (_) {}
 })();
