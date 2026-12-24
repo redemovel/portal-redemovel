@@ -307,6 +307,8 @@
   .saldo-loja-linha.gaveta strong { font-size: 1.4rem; font-weight: 800; color: var(--teal-dark); }
   .saldo-loja-linha.receber strong { color: var(--text-muted); font-weight: 600; }
   .saldo-loja-linha.receber.tem span, .saldo-loja-linha.receber.tem strong { color: #b3000a; font-weight: 800; }
+  .saldo-loja-linha .tot-mes { font-size: .72rem; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .saldo-loja-linha.tot + .saldo-loja-linha.tot { padding-top: .45rem; border-top: 1px dashed #c9dede; }
   .saldo-loja-linha.banco { margin-top: auto; padding-top: .5rem; border-top: 1px dashed #c9dede; }
   .saldo-loja-linha.banco span { color: var(--text); font-weight: 700; }
   .saldo-loja-linha.banco strong { font-size: 1.1rem; font-weight: 800; }
@@ -1427,6 +1429,7 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
            Coordenador que ainda não tivesse a role carregada por instantes
            veria "Gestão" abrir sem nada carregado. -->
       <button class="sub-aba-btn" data-subaba="contacorrente" onclick="mudarSubAbaGestao('contacorrente')" hidden>💰 Referências Vodafone</button>
+      <button class="sub-aba-btn" data-subaba="totalizador" onclick="mudarSubAbaGestao('totalizador')">🧮 Totalizador</button>
       <button class="sub-aba-btn" data-subaba="relatorio" onclick="mudarSubAbaGestao('relatorio')">📅 Caixa Mês</button>
       <button class="sub-aba-btn" data-subaba="reconciliacao" onclick="mudarSubAbaGestao('reconciliacao')">🔗 Reconciliação GSV</button>
       <button class="sub-aba-btn ativa" data-subaba="tabelacomercial" onclick="mudarSubAbaGestao('tabelacomercial')">📊 Tabela Comercial</button>
@@ -1799,6 +1802,21 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
       <div id="resultado-refsap-manual" style="margin-top:1rem"></div>
     </div>
   </div>
+
+  <!-- ── Totalizador das lojas (2026-12-24) — faturação, carregamentos,
+       apurado ATM e em notas, do dia e acumulado do mês (lib/totalizador.js). -->
+    <div class="gestao-secao" id="aba-totalizador" hidden>
+    <div class="cartao">
+      <h2>🧮 Totalizador das lojas</h2>
+      <p class="rodape-nota" style="margin-bottom:1rem"><strong>Faturação</strong>: GSV, Total C/IVA (notas de crédito abatem). <strong>Carregamentos</strong>: Relatório de cobranças (carregamentos e pagamentos de fatura). <strong>Apurado ATM</strong> = Multibanco + VISA e <strong>Apurado em notas</strong> = numerário, tal como declarados nos apuros dos colaboradores (o que ainda não foi apurado não conta). Em cada linha: o valor do dia e, por baixo, o acumulado do mês até esse dia.</p>
+      <div style="display:flex;gap:.6rem;align-items:flex-end;flex-wrap:wrap;margin-bottom:1rem">
+        <div><label for="tot-dia" style="display:block;font-size:.75rem;font-weight:700;color:var(--text-muted);margin-bottom:.2rem">Dia</label><input type="date" id="tot-dia" onchange="carregarTotalizador()"></div>
+        <button class="btn btn-secundario" onclick="carregarTotalizador()">🔄 Atualizar</button>
+        <span class="rodape-nota" id="tot-nota"></span>
+      </div>
+      <div class="saldos-lojas" id="tot-lojas"><div class="resumo-item">Escolhe o dia.</div></div>
+    </div>
+    </div>
 
   <!-- ── Histórico ── -->
     <div class="gestao-secao" id="aba-historico" hidden>
@@ -2246,6 +2264,12 @@ function mudarSubAbaGestao(nome) {
   if (nome === 'tabelacomercial' && !GESTAO_SUBABAS_CARREGADAS.has('tabelacomercial')) {
     GESTAO_SUBABAS_CARREGADAS.add('tabelacomercial');
     carregarVersoesTabelaComercial();
+  }
+  if (nome === 'totalizador' && !GESTAO_SUBABAS_CARREGADAS.has('totalizador')) {
+    GESTAO_SUBABAS_CARREGADAS.add('totalizador');
+    // Como o "Numerário": 1 só pedido, as 5 lojas de uma vez — carrega logo.
+    if (!document.getElementById('tot-dia').value) document.getElementById('tot-dia').value = hojeISO();
+    carregarTotalizador();
   }
   if (nome === 'relatorio' && !GESTAO_SUBABAS_CARREGADAS.has('relatorio')) {
     GESTAO_SUBABAS_CARREGADAS.add('relatorio');
@@ -4299,6 +4323,37 @@ async function carregarSaldos() {
     return cartao(curto, num, pr, false);
   }).join('') + cartao('Todas as lojas', Math.round(somas.num * 100) / 100, Math.round(somas.pr * 100) / 100, true);
 }
+
+// Totalizador das lojas (2026-12-24): mesmo cartão do "Numerário", com
+// faturação, carregamentos, apurado ATM e em notas — dia e mês.
+async function carregarTotalizador() {
+  const el = document.getElementById('tot-lojas');
+  const nota = document.getElementById('tot-nota');
+  const dia = document.getElementById('tot-dia').value || hojeISO();
+  el.innerHTML = '<div class="saldo-loja"><div class="saldo-loja-corpo"><span class="spinner"></span>A carregar…</div></div>';
+  nota.textContent = '';
+  const r = await chamarApi({ acao: 'totalizadorLojas', dia });
+  if (!r.ok) { el.innerHTML = '<div class="resumo-item">' + escapeHtmlTot(r.erro || 'Erro ao carregar.') + '</div>'; return; }
+  const ORDEM = [
+    ['Redemóvel - Ovar', 'Ovar'], ['Redemóvel - Arouca', 'Arouca'], ['Redemóvel - Av. Liberdade', 'Liberdade'],
+    ['Redemóvel - CC 8ª Avenida', '8ª Avenida'], ['Redemóvel - Oliveira de Azeméis', 'OAZ'],
+  ];
+  r.lojas.forEach(l => { if (!ORDEM.some(([n]) => n === l.loja)) ORDEM.push([l.loja, l.loja.replace('Redemóvel - ', '')]); });
+  const LINHAS = [['faturacao', 'Faturação'], ['carregamentos', 'Carregamentos'], ['atm', 'Apurado ATM'], ['notas', 'Apurado em notas']];
+  const cartao = (titulo, o, ehTotal) => `<div class="saldo-loja${ehTotal ? ' total' : ''}">
+      <div class="saldo-loja-nome">${titulo}</div>
+      <div class="saldo-loja-corpo">
+        ${LINHAS.map(([k, rot]) => `<div class="saldo-loja-linha tot"><span>${rot}</span><strong>${formatarEuro(o.dia[k])}</strong><span class="tot-mes">Mês: ${formatarEuro(o.mes[k])}</span></div>`).join('')}
+      </div>
+    </div>`;
+  el.innerHTML = ORDEM.map(([loja, curto]) => {
+    const o = r.lojas.find(x => x.loja === loja);
+    return o ? cartao(curto, o, false) : '';
+  }).join('') + cartao('Todas as lojas', r.total, true);
+  const [a, m, d] = r.dia.split('-');
+  nota.textContent = `Dia ${d}/${m}/${a} · mês de 01/${m} a ${d}/${m}`;
+}
+function escapeHtmlTot(t) { return String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
 async function carregarFolhaCaixa() {
   const corpo = document.getElementById('corpo-folha');
