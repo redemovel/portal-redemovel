@@ -51,6 +51,7 @@ const ACCOES_CLOUD_RUN = new Set([
   'ocupacaoDiaria',
   // Avisos de marcação no telemóvel — lista da equipa em Gestão (2026-12-12)
   'avisosListarEquipa',
+  'feriasSaldos', 'feriasDefinirSaldo',
 ]);
 
 // Único sítio que decide o destino de um pedido — usado tanto por api() como
@@ -1863,6 +1864,80 @@ async function plGuardarHorario() {
 }
 try { plInjetarSeparador(); } catch (_) {}
 
+// ═══════════════════════════════════════════════════════════════════════════
+//  SALDO DE FÉRIAS (2026-12-28) — Gestão → Férias e "As Minhas Férias"
+// ═══════════════════════════════════════════════════════════════════════════
+// Servidor: lib/feriasSaldo.js no Cloud Run do registo de ponto. Direito por
+// omissão 22 dias úteis; o Master altera direito/transitados por pessoa e ano.
+// Gozados = dias úteis de férias aprovadas nesse ano (baixas não descontam).
+let FSAL = { ano: null, linhas: [], edit: null };
+function fsalInjetar() {
+  const painel = document.getElementById('gpanel-ferias');
+  if (!painel || document.getElementById('fsal-caixa')) return;
+  const caixa = document.createElement('div');
+  caixa.id = 'fsal-caixa'; caixa.className = 'panel'; caixa.style.marginBottom = '1.25rem';
+  caixa.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:.75rem;margin-bottom:.75rem">
+      <div><div style="font-weight:700">📊 Saldo de férias</div><div style="font-size:.75rem;color:var(--text-muted)">Dias úteis · direito por omissão 22 · gozados = férias aprovadas nesse ano (baixas, licenças e "outro" não descontam) · transitados podem ser gozados até 30/04</div></div>
+      <div style="display:flex;gap:.5rem;align-items:flex-end"><div><label class="form-label">Ano</label><input type="number" class="form-input" id="fsal-ano" style="width:100px;padding:.45rem .6rem"></div>
+      <button class="btn-primary" style="width:auto;padding:.5rem 1rem;background:var(--success)" onclick="fsalCarregar()">🔍 Ver saldo</button></div></div>
+    <div id="fsal-lista" style="font-size:.85rem;color:var(--text-muted)">Escolhe o ano e carrega em "Ver saldo".</div>`;
+  painel.insertBefore(caixa, painel.firstChild);
+  document.getElementById('fsal-ano').value = new Date().getFullYear();
+}
+async function fsalCarregar() {
+  const ano = Number(document.getElementById('fsal-ano').value) || new Date().getFullYear();
+  const el = document.getElementById('fsal-lista');
+  el.innerHTML = 'A carregar…';
+  const r = await assApi({ acao: 'feriasSaldos', ano });
+  if (!r || !r.ok) { el.innerHTML = `<span style="color:var(--danger)">${esc((r && r.erro) || 'Erro ao carregar o saldo.')}</span>`; return; }
+  FSAL = { ano: r.ano, linhas: r.saldos, edit: null };
+  fsalRender();
+}
+function fsalRender() {
+  const el = document.getElementById('fsal-lista'); if (!el) return;
+  const master = SESSION.role === 'master';
+  const n = v => (Math.round(v * 10) / 10).toLocaleString('pt-PT');
+  const linhas = FSAL.linhas.map(l => {
+    const cor = l.saldo < 0 ? 'var(--danger)' : l.saldo === 0 ? 'var(--text-muted)' : 'var(--teal)';
+    if (FSAL.edit === l.username) {
+      return `<tr><td style="font-weight:600">${esc(l.nome)}</td>
+        <td><input class="form-input" id="fsal-dir" style="width:70px;padding:.3rem .4rem" value="${l.direitoPorOmissao ? '' : l.direito}" placeholder="22"></td>
+        <td><input class="form-input" id="fsal-tra" style="width:70px;padding:.3rem .4rem" value="${l.transitados || ''}" placeholder="0"></td>
+        <td>${n(l.gozados)}</td><td>${l.pendentes ? n(l.pendentes) : '—'}</td><td>—</td>
+        <td><input class="form-input" id="fsal-nota" style="padding:.3rem .4rem;font-size:.78rem" value="${esc(l.nota)}" placeholder="Nota (ex.: suspendeu férias de dez/2026 a pedido próprio)"></td>
+        <td style="white-space:nowrap"><button class="btn-sm teal" onclick="fsalGuardar('${esc(l.username)}')">Guardar</button> <button class="btn-sm" onclick="FSAL.edit=null;fsalRender()">✕</button></td></tr>`;
+    }
+    return `<tr><td style="font-weight:600">${esc(l.nome)}</td>
+      <td>${n(l.direito)}${l.direitoPorOmissao ? '' : ' ✎'}</td><td>${l.transitados ? n(l.transitados) : '—'}</td>
+      <td>${n(l.gozados)}</td><td>${l.pendentes ? `<span style="color:#b45309">${n(l.pendentes)}</span>` : '—'}</td>
+      <td style="font-weight:800;color:${cor}">${n(l.saldo)}</td>
+      <td style="font-size:.75rem;color:var(--text-muted)">${esc(l.nota)}</td>
+      <td>${master ? `<button class="btn-sm" title="Alterar direito / transitados" onclick="FSAL.edit='${esc(l.username)}';fsalRender()">✎</button>` : ''}</td></tr>`;
+  }).join('');
+  el.innerHTML = `<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Colaborador</th><th>Direito ${FSAL.ano}</th><th>Transitados</th><th>Gozados</th><th>Pendentes</th><th>Saldo</th><th>Nota</th><th></th></tr></thead><tbody>${linhas || '<tr><td colspan="8">Sem colaboradores.</td></tr>'}</tbody></table></div>
+    <div style="font-size:.72rem;color:var(--text-muted);margin-top:.5rem">Saldo = direito + transitados − gozados. Pendentes ainda não descontam. ✎ = direito alterado à mão (ex.: ano de admissão).</div>`;
+}
+async function fsalGuardar(username) {
+  const r = await assApi({ acao: 'feriasDefinirSaldo', username, ano: FSAL.ano,
+    diasDireito: document.getElementById('fsal-dir').value.trim(), diasTransitados: document.getElementById('fsal-tra').value.trim(),
+    nota: document.getElementById('fsal-nota').value.trim() });
+  if (!r || !r.ok) { alert((r && r.erro) || 'Não foi possível guardar.'); return; }
+  await fsalCarregar();
+}
+// "As Minhas Férias": linha com o próprio saldo, por cima da lista.
+async function fsalMeuSaldo(ano) {
+  const painel = document.getElementById('gpanel-minhasferias'); if (!painel) return;
+  let el = document.getElementById('fsal-meu');
+  if (!el) { el = document.createElement('div'); el.id = 'fsal-meu'; el.style.cssText = 'background:var(--teal-pale);border-radius:10px;padding:.7rem 1rem;margin-bottom:1rem;font-size:.85rem'; const lista = painel.querySelector('.panel'); painel.insertBefore(el, lista || null); }
+  ano = Number(ano) || new Date().getFullYear();
+  const r = await assApi({ acao: 'feriasSaldos', ano });
+  const l = r && r.ok && r.saldos.find(x => x.username === SESSION.username);
+  if (!l) { el.style.display = 'none'; return; }
+  el.style.display = '';
+  const n = v => (Math.round(v * 10) / 10).toLocaleString('pt-PT');
+  el.innerHTML = `🏖 <b>O teu saldo de férias ${r.ano}:</b> ${n(l.direito)} dias de direito${l.transitados ? ` + ${n(l.transitados)} transitados` : ''} − ${n(l.gozados)} gozados = <b style="color:var(--teal);font-size:1rem">${n(l.saldo)} dias úteis</b>${l.pendentes ? ` <span style="color:#b45309">(${n(l.pendentes)} em pedidos pendentes)</span>` : ''}`;
+}
+
 function showGestaoTab(id, btn) {
   document.querySelectorAll('.gestao-panel').forEach(p=>p.classList.remove('active'));
   document.querySelectorAll('.gestao-tab').forEach(t=>t.classList.remove('active'));
@@ -1871,6 +1946,7 @@ function showGestaoTab(id, btn) {
   if (id==='turnos') carregarTurnos();
   if (id==='avisos') carregarAvisosEquipa();
   if (id==='planear') plAbrir();
+  if (id==='ferias') fsalInjetar();
   if (id==='balizas') carregarBalizas();
   if (id==='horarios') {
     const carregarHor=()=>{ popularSelectLocal('hor-local'); popularSelectLocal('at-local'); carregarHorariosTipo(); popularFiltrosAtribuicoes(); popularFiltrosExcecoes(); };
@@ -3325,6 +3401,7 @@ async function carregarMinhasFerias() {
   // só os seus próprios, que é o que esta aba de auto-serviço deve mostrar.
   const ano = document.getElementById('minhasferias-ano')?.value;
   const filtros = {username:SESSION.username}; if (ano) filtros.ano = ano;
+  fsalMeuSaldo(ano);
   const r=await assApi({acao:'listarFerias',filtros}); if (!r.ok) return;
   MINHAS_FERIAS_CACHE = [...r.ferias].sort((a,b)=>String(b.dataInicio).localeCompare(String(a.dataInicio)));
   // Ordenação por data (mais recente primeiro) só como ponto de partida — se
