@@ -1431,16 +1431,36 @@ function plInjetarSeparador() {
   #pl-raiz .pl-card{border:1px solid var(--gray-light);border-radius:10px;padding:.6rem;background:#fbfdfd;display:flex;flex-direction:column;gap:.35rem;min-height:60px}
   #pl-raiz .pl-card.alvo{outline:2px dashed var(--teal);outline-offset:2px;background:var(--teal-pale)}
   #pl-raiz .pl-lista.alvo{outline:2px dashed var(--teal);outline-offset:2px}
+  #pl-raiz [data-troca]{cursor:grab}
+  #pl-raiz [data-troca].alvo{outline:2px dashed #b45309;outline-offset:1px}
+  #pl-raiz [data-troca].trsel{outline:2px solid #b45309;outline-offset:1px}
   #pl-raiz .pl-x{width:20px;height:20px;border:0;border-radius:50%;background:#fff;color:#5a7878;cursor:pointer;font-size:.7rem;line-height:1;padding:0}
   #pl-raiz .pl-slot{flex:1;min-width:0;height:15px;border-radius:2px;color:#fff;font-size:.6rem;font-weight:700;text-align:center;line-height:15px}
   #pl-raiz .pl-pill{padding:.4rem .8rem;border-radius:999px;font-size:.8rem;font-weight:700}
   @media(max-width:900px){#pl-raiz .pl-cols{flex-direction:column}#pl-raiz .pl-side{max-width:none !important;position:static !important;max-height:none !important;flex-basis:auto !important}}`;
   document.head.appendChild(css);
   const raiz = painel;
-  raiz.addEventListener('dragstart', e => { const c = e.target.closest('[data-u]'); if (!c) return; PL.drag = c.dataset.u; try { e.dataTransfer.setData('text/plain', PL.drag); e.dataTransfer.effectAllowed = 'move'; } catch (_) {} });
-  raiz.addEventListener('dragend', () => { PL.drag = null; raiz.querySelectorAll('.alvo').forEach(x => x.classList.remove('alvo')); });
-  raiz.addEventListener('dragover', e => { const a = e.target.closest('[data-h],[data-lista]'); if (!a || !PL.drag) return; e.preventDefault(); raiz.querySelectorAll('.alvo').forEach(x => { if (x !== a) x.classList.remove('alvo'); }); a.classList.add('alvo'); });
+  raiz.addEventListener('dragstart', e => {
+    // Troca de um dia (2026-12-28): barras/folgas da cobertura têm data-troca="username|data".
+    const t = e.target.closest('[data-troca]');
+    if (t) { PL.dragTroca = t.dataset.troca; PL.drag = null; try { e.dataTransfer.setData('text/plain', PL.dragTroca); e.dataTransfer.effectAllowed = 'move'; } catch (_) {} return; }
+    const c = e.target.closest('[data-u]'); if (!c) return; PL.drag = c.dataset.u; try { e.dataTransfer.setData('text/plain', PL.drag); e.dataTransfer.effectAllowed = 'move'; } catch (_) {} });
+  raiz.addEventListener('dragend', () => { PL.drag = null; PL.dragTroca = null; raiz.querySelectorAll('.alvo').forEach(x => x.classList.remove('alvo')); });
+  raiz.addEventListener('dragover', e => {
+    if (PL.dragTroca) {
+      const t = e.target.closest('[data-troca]');
+      if (!t || t.dataset.troca.split('|')[1] !== PL.dragTroca.split('|')[1] || t.dataset.troca === PL.dragTroca) return;
+      e.preventDefault(); raiz.querySelectorAll('.alvo').forEach(x => { if (x !== t) x.classList.remove('alvo'); }); t.classList.add('alvo'); return;
+    }
+    const a = e.target.closest('[data-h],[data-lista]'); if (!a || !PL.drag) return; e.preventDefault(); raiz.querySelectorAll('.alvo').forEach(x => { if (x !== a) x.classList.remove('alvo'); }); a.classList.add('alvo'); });
   raiz.addEventListener('drop', e => {
+    if (PL.dragTroca) {
+      const t = e.target.closest('[data-troca]'); const origem = PL.dragTroca; PL.dragTroca = null;
+      if (!t) return; e.preventDefault(); t.classList.remove('alvo');
+      const [uA, dA] = origem.split('|'), [uB, dB] = t.dataset.troca.split('|');
+      if (dA === dB && uA !== uB) plTrocar(uA, uB, dA);
+      return;
+    }
     const a = e.target.closest('[data-h],[data-lista]'); if (!a || !PL.drag) return;
     e.preventDefault(); const u = PL.drag; PL.drag = null; a.classList.remove('alvo');
     if (a.dataset.h) plAtribuir(u, a.dataset.h); else plRetirar(u);
@@ -1638,10 +1658,21 @@ function plRender() {
         slots += `<span class="pl-slot" title="${d.dia} ${plHH(x)}: ${n} pessoa(s)" style="background:${n === 0 ? '#dc2626' : n === 1 ? '#f59e0b' : '#0d9488'}">${n || ''}</span>`;
       }
       const barras = d.pessoas.sort((a, b) => a.t.inicioMin - b.t.inicioMin).map(p => {
-        const ps = plPausas(p.t).map(([a, b]) => `<div style="position:absolute;top:0;bottom:0;left:${pct(a)}%;width:${pct(b) - pct(a)}%;background:repeating-linear-gradient(45deg,#fff,#fff 2px,#e3eded 2px,#e3eded 4px)"></div>`).join('');
-        return `<div style="position:relative;height:13px"><div style="position:absolute;top:0;bottom:0;left:${pct(p.t.inicioMin)}%;width:${pct(p.t.fimMin) - pct(p.t.inicioMin)}%;background:${plCor(p.u)};border-radius:3px;font-size:.6rem;line-height:13px;padding-left:4px;overflow:hidden;white-space:nowrap;box-sizing:border-box">${p.exc ? '⚡ ' : ''}${esc(plNome(p.u))} ${plHH(p.t.inicioMin)}–${plHH(p.t.fimMin)}</div>${ps}</div>`;
+        const ps = plPausas(p.t).map(([a, b]) => `<div style="pointer-events:none;position:absolute;top:0;bottom:0;left:${pct(a)}%;width:${pct(b) - pct(a)}%;background:repeating-linear-gradient(45deg,#fff,#fff 2px,#e3eded 2px,#e3eded 4px)"></div>`).join('');
+        const chave = `${p.u}|${plDiaISO(PL.semana, d.i)}`;
+        return `<div style="position:relative;height:13px"><div draggable="true" data-troca="${esc(chave)}" class="${PL.trocaSel === chave ? 'trsel' : ''}" onclick="plTrocaTocar('${esc(chave)}')" title="Arrasta para cima de outra pessoa deste dia (ou toca numa e depois noutra) para trocar só este dia" style="position:absolute;top:0;bottom:0;left:${pct(p.t.inicioMin)}%;width:${pct(p.t.fimMin) - pct(p.t.inicioMin)}%;background:${plCor(p.u)};border-radius:3px;font-size:.6rem;line-height:13px;padding-left:4px;overflow:hidden;white-space:nowrap;box-sizing:border-box">${p.exc ? '⚡ ' : ''}${esc(plNome(p.u))} ${plHH(p.t.inicioMin)}–${plHH(p.t.fimMin)}</div>${ps}</div>`;
       }).join('');
-      return `<div style="display:grid;grid-template-columns:38px 1fr;gap:6px;align-items:start"><b style="font-size:.72rem;padding-top:1px">${d.dia}</b><div style="display:flex;flex-direction:column;gap:2px"><div style="display:flex;gap:1px">${slots}</div>${barras}</div></div>`;
+      // Quem tem horário neste local mas está de folga neste dia — também se pode trocar.
+      const dataD = plDiaISO(PL.semana, d.i);
+      const folgas = COLABORADORES_CACHE.filter(c => {
+        if (plTurnoDoDia(c.username, d.i) || plAusente(c.username, dataD)) return false;
+        const ex = PL.excecoes.find(e => e.username === c.username && e.data === dataD);
+        if (ex) { const t = plTurno(ex.turnoTipoId); return !t || t.localId === l.id || ex.localId === l.id; }
+        const a = plAtribDe(c.username); const h = a && plHor(a.horarioTipoId);
+        return h && h.localId === l.id;
+      });
+      const folgasHtml = folgas.length ? `<div style="display:flex;flex-wrap:wrap;gap:3px;font-size:.6rem;color:var(--text-muted);align-items:center">Folga: ${folgas.map(c => { const chave = `${c.username}|${dataD}`; const exc = PL.excecoes.some(e => e.username === c.username && e.data === dataD); return `<span draggable="true" data-troca="${esc(chave)}" class="${PL.trocaSel === chave ? 'trsel' : ''}" onclick="plTrocaTocar('${esc(chave)}')" style="background:#f1f5f5;border:1px dashed #cfdede;border-radius:3px;padding:0 4px;line-height:13px">${exc ? '⚡ ' : ''}${esc(plNome(c.username))}</span>`; }).join('')}</div>` : '';
+      return `<div style="display:grid;grid-template-columns:38px 1fr;gap:6px;align-items:start"><b style="font-size:.72rem;padding-top:1px">${d.dia}</b><div style="display:flex;flex-direction:column;gap:2px"><div style="display:flex;gap:1px">${slots}</div>${barras}${folgasHtml}</div></div>`;
     }).join('');
     buracosTotal += buracos;
     const aberto = PL.aberto[l.id] !== false;
@@ -1671,8 +1702,13 @@ function plRender() {
   <div style="display:flex;flex-wrap:wrap;gap:.5rem;margin-bottom:.8rem">
     <span class="pl-pill" style="background:${sem.length ? '#fff7ed' : '#e6f9f3'};color:${sem.length ? '#b45309' : '#00795a'}">${sem.length ? `⚠ ${sem.length} sem horário` : '✓ Toda a gente tem horário'}</span>
     <span class="pl-pill" style="background:${buracosTotal ? '#fef2f2' : '#e6f9f3'};color:${buracosTotal ? '#b91c1c' : '#00795a'}">${buracosTotal ? `⛔ ${buracosTotal / 2}h com lojas abertas sem ninguém` : '✓ Lojas sempre cobertas'}</span>
-    <span class="pl-pill" style="background:#fff;border:1px solid var(--gray-light);color:var(--text-muted);font-weight:500">Arrasta nomes para os horários · entre horários troca · ✕ ou arrastar para a lista retira · no telemóvel: toca no nome e depois no horário</span>
+    <span class="pl-pill" style="background:#fff;border:1px solid var(--gray-light);color:var(--text-muted);font-weight:500">Arrasta nomes para os horários · entre horários troca · ✕ ou arrastar para a lista retira · no telemóvel: toca no nome e depois no horário · 🔁 trocar só um dia: arrasta a barra de uma pessoa para cima de outra do mesmo dia (ou toca numa e depois na outra)</span>
   </div>
+  ${PL.trocaSel ? (() => { const [u, dt] = PL.trocaSel.split('|'); const exc = PL.excecoes.find(e => e.username === u && e.data === dt);
+    return `<div style="position:sticky;top:70px;z-index:5;background:#fff7ed;border:1px solid #fdba74;color:#92400e;border-radius:10px;padding:.55rem .8rem;margin-bottom:.8rem;display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;font-size:.82rem">
+      <span>🔁 <b>${esc(plNome(u))}</b> · ${esc(dt.slice(8))}/${esc(dt.slice(5, 7))} — toca noutra pessoa do mesmo dia para trocar só esse dia.</span>
+      ${exc ? `<button class="btn-sm" style="background:#fff;border:1px solid #fdba74;color:#92400e" onclick="plDesfazerTroca('${esc(u)}','${esc(dt)}')">↩ Repor horário normal neste dia</button>` : ''}
+      <button class="btn-sm" style="background:#fff;border:1px solid #fdba74;color:#92400e" onclick="PL.trocaSel=null;plRender()">Cancelar</button></div>`; })() : ''}
   <div class="pl-cols" style="display:flex;gap:1rem;align-items:flex-start">
     <div class="pl-side pl-lista" data-lista="1" style="flex:0 0 240px;max-width:260px;background:var(--white);border:1px solid var(--gray-light);border-radius:14px;padding:.8rem;display:flex;flex-direction:column;gap:.5rem;position:sticky;top:80px;max-height:calc(100vh - 100px);overflow:auto">
       <div style="display:flex;justify-content:space-between;align-items:center"><b>Colaboradores</b>
@@ -1733,6 +1769,59 @@ async function plCopiarAnterior() {
     await assApi({ acao: 'atribuirSemana', usernames, localId: h.localId, horarioTipoId: hid, semanaInicio: PL.semana, repetir: null,
       decisoesConflito: usernames.map(u => ({ username: u, semanaInicio: PL.semana, accao: 'manter' })) });
   }
+  await plCarregarSemana();
+}
+
+// ── Troca de um dia entre dois colaboradores (2026-12-28) ────────────────
+// "Por interesse dos funcionários, pedem para trocar no dia X o colaborador A
+// pelo B": cria 2 exceções diárias (horariosEspeciais) só nesse dia — A fica
+// com o turno de B e B com o de A (folga incluída). O resto da semana não muda.
+function plTrocaTocar(chave) {
+  if (!PL.trocaSel) { PL.trocaSel = chave; plRender(); return; }
+  if (PL.trocaSel === chave) { PL.trocaSel = null; plRender(); return; }
+  const [uA, dA] = PL.trocaSel.split('|'), [uB, dB] = chave.split('|');
+  if (dA !== dB) { PL.trocaSel = chave; plRender(); return; } // outro dia: passa a ser esta a escolhida
+  PL.trocaSel = null;
+  plTrocar(uA, uB, dA);
+}
+function plFolgaDoLocal(localId) {
+  return PL.turnos.find(t => t.localId === localId && !plTrabalha(t) && t.ativo !== false) || null;
+}
+const plDataTxt = d => { const x = new Date(d + 'T12:00:00'); return x.toLocaleDateString('pt-PT', { weekday: 'long', day: '2-digit', month: '2-digit' }); };
+async function plTrocar(uA, uB, data) {
+  for (const u of [uA, uB]) if (plAusente(u, data)) { alert(`${plNome(u)} está de férias/ausente nesse dia — não é possível trocar.`); plRender(); return; }
+  const rA = plTurnoNaData(uA, data), rB = plTurnoNaData(uB, data);
+  if (!rA && !rB) { alert('Os dois estão de folga nesse dia — não há nada para trocar.'); plRender(); return; }
+  if (rA && rB && rA.t.id === rB.t.id) { alert('Os dois têm o mesmo turno nesse dia — não há nada para trocar.'); plRender(); return; }
+  const txt = r => r ? `${r.t.nome} ${plHH(r.t.inicioMin)}–${plHH(r.t.fimMin)}` : 'folga';
+  if (!confirm(`Trocar só ${plDataTxt(data)}:\n\n${plNome(uA)} (${txt(rA)})  ↔  ${plNome(uB)} (${txt(rB)})\n\n${plNome(uA)} passa a ${txt(rB)} e ${plNome(uB)} passa a ${txt(rA)}. Os outros dias não mudam.`)) { plRender(); return; }
+  const localDe = r => r && r.t.localId;
+  // Quem fica de folga usa o turno "Folga" (0h–0h) do local de onde sai.
+  const destinoA = rB ? rB.t : plFolgaDoLocal(localDe(rA));
+  const destinoB = rA ? rA.t : plFolgaDoLocal(localDe(rB));
+  const motivo = `Troca a pedido: ${plNome(uA)} ↔ ${plNome(uB)}`;
+  // Exceções que já existam nesse dia para algum dos dois são substituídas.
+  for (const ex of PL.excecoes.filter(e => e.data === data && (e.username === uA || e.username === uB) && e.id)) {
+    const r = await assApi({ acao: 'apagarExcecaoDia', id: ex.id });
+    if (!r.ok) { alert(r.erro || 'Não foi possível substituir a exceção existente.'); await plCarregarSemana(); return; }
+  }
+  const criar = async (u, t, localOrigem) => assApi({ acao: 'criarExcecaoDia', excecao: { username: u, data, turnoTipoId: t ? t.id : '', localId: t ? t.localId : localOrigem, motivo } });
+  const r1 = await criar(uA, destinoA, localDe(rA) || localDe(rB));
+  const r2 = r1.ok ? await criar(uB, destinoB, localDe(rB) || localDe(rA)) : null;
+  if (!r1.ok || !r2.ok) alert(((r1.ok ? r2 : r1) || {}).erro || 'Não foi possível gravar a troca.');
+  await plCarregarSemana();
+}
+async function plDesfazerTroca(u, data) {
+  const ex = PL.excecoes.find(e => e.username === u && e.data === data);
+  if (!ex) return;
+  const par = /^Troca a pedido:/.test(String(ex.motivo || '')) ? PL.excecoes.filter(e => e.data === data && e.motivo === ex.motivo && e.username !== u) : [];
+  const nomes = [plNome(u), ...par.map(e => plNome(e.username))].join(' e ');
+  if (!confirm(`Repor o horário normal de ${nomes} em ${plDataTxt(data)}?`)) return;
+  for (const e of [ex, ...par]) {
+    const r = await assApi({ acao: 'apagarExcecaoDia', id: e.id });
+    if (!r.ok) { alert(r.erro || 'Não foi possível repor.'); break; }
+  }
+  PL.trocaSel = null;
   await plCarregarSemana();
 }
 
