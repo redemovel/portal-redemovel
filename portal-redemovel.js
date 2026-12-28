@@ -1402,8 +1402,9 @@ try { avisosInjetarSeparador(); } catch (_) {}
 const PL_DIAS = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
 const PL_CAMPOS = ['turnoSeg', 'turnoTer', 'turnoQua', 'turnoQui', 'turnoSex', 'turnoSab', 'turnoDom'];
 // Locais que fecham ao almoço (Escritório SJM, Escritório Coimbra, Liberdade,
-// Arouca, OAZ): a hora de almoço não conta como "loja sem ninguém".
-const PL_FECHA_ALMOCO = ['ESJ', 'ECO', 'LLI', 'LAR', 'LOA'];
+// Arouca, OAZ e, desde 2026-12-28, Armazém / Oficina AC — almoço 12h30–13h30):
+// a hora de almoço não conta como "loja sem ninguém".
+const PL_FECHA_ALMOCO = ['ESJ', 'ECO', 'LLI', 'LAR', 'LOA', 'AAC'];
 const PL_CORES = ['#99f6e4', '#bfdbfe', '#fde68a', '#fbcfe8', '#c7d2fe', '#bbf7d0', '#fed7aa', '#ddd6fe', '#a5f3fc', '#fecaca', '#d9f99d', '#e9d5ff'];
 const PL = { semana: null, turnos: [], horarios: [], atrib: [], excecoes: [], ferias: [], sel: null, drag: null, edit: null, editDados: null, so: 'lojas', aberto: {} };
 
