@@ -1897,25 +1897,42 @@ function fsalRender() {
   const el = document.getElementById('fsal-lista'); if (!el) return;
   const master = SESSION.role === 'master';
   const n = v => (Math.round(v * 10) / 10).toLocaleString('pt-PT');
+  // Sugestão pelo CCT ACA cl. 55.ª (22 + majoração por faltas do ano anterior,
+  // baixas médicas incluídas) — calculada no servidor, só mostrada.
+  const sug = l => {
+    const g = l.sugestao; if (!g) return '—';
+    const det = `${g.anoFaltas}: ${g.faltasAprovacoes} dia(s) com falta nas Aprovações + ${g.diasBaixa} dia(s) úteis de baixa médica = ${g.faltas} falta(s)${g.injustificadas ? ` · ${g.injustificadas} injustificada(s) → sem majoração` : ''}${g.parcial ? ` · ATENÇÃO: ${g.anoFaltas} não está todo no portal (faltas só desde set/2026)` : ''}`;
+    const igual = g.direito === l.direito;
+    return `<span title="${esc(det)}" style="font-weight:700;color:${igual ? 'var(--text-muted)' : '#b45309'}">${g.direito}${g.parcial ? '*' : ''}</span>${master && !igual ? ` <button class="btn-sm teal" title="Usar ${g.direito} como direito de ${FSAL.ano}" onclick="fsalUsarSugestao('${esc(l.username)}')">usar</button>` : ''}`;
+  };
   const linhas = FSAL.linhas.map(l => {
     const cor = l.saldo < 0 ? 'var(--danger)' : l.saldo === 0 ? 'var(--text-muted)' : 'var(--teal)';
     if (FSAL.edit === l.username) {
       return `<tr><td style="font-weight:600">${esc(l.nome)}</td>
         <td><input class="form-input" id="fsal-dir" style="width:70px;padding:.3rem .4rem" value="${l.direitoPorOmissao ? '' : l.direito}" placeholder="22"></td>
         <td><input class="form-input" id="fsal-tra" style="width:70px;padding:.3rem .4rem" value="${l.transitados || ''}" placeholder="0"></td>
-        <td>${n(l.gozados)}</td><td>${l.pendentes ? n(l.pendentes) : '—'}</td><td>—</td>
+        <td>${sug(l)}</td><td>${n(l.gozados)}</td><td>${l.pendentes ? n(l.pendentes) : '—'}</td><td>—</td>
         <td><input class="form-input" id="fsal-nota" style="padding:.3rem .4rem;font-size:.78rem" value="${esc(l.nota)}" placeholder="Nota (ex.: suspendeu férias de dez/2026 a pedido próprio)"></td>
         <td style="white-space:nowrap"><button class="btn-sm teal" onclick="fsalGuardar('${esc(l.username)}')">Guardar</button> <button class="btn-sm" onclick="FSAL.edit=null;fsalRender()">✕</button></td></tr>`;
     }
     return `<tr><td style="font-weight:600">${esc(l.nome)}</td>
       <td>${n(l.direito)}${l.direitoPorOmissao ? '' : ' ✎'}</td><td>${l.transitados ? n(l.transitados) : '—'}</td>
-      <td>${n(l.gozados)}</td><td>${l.pendentes ? `<span style="color:#b45309">${n(l.pendentes)}</span>` : '—'}</td>
+      <td>${sug(l)}</td><td>${n(l.gozados)}</td><td>${l.pendentes ? `<span style="color:#b45309">${n(l.pendentes)}</span>` : '—'}</td>
       <td style="font-weight:800;color:${cor}">${n(l.saldo)}</td>
       <td style="font-size:.75rem;color:var(--text-muted)">${esc(l.nota)}</td>
       <td>${master ? `<button class="btn-sm" title="Alterar direito / transitados" onclick="FSAL.edit='${esc(l.username)}';fsalRender()">✎</button>` : ''}</td></tr>`;
   }).join('');
-  el.innerHTML = `<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Colaborador</th><th>Direito ${FSAL.ano}</th><th>Transitados</th><th>Gozados</th><th>Pendentes</th><th>Saldo</th><th>Nota</th><th></th></tr></thead><tbody>${linhas || '<tr><td colspan="8">Sem colaboradores.</td></tr>'}</tbody></table></div>
-    <div style="font-size:.72rem;color:var(--text-muted);margin-top:.5rem">Saldo = direito + transitados − gozados. Pendentes ainda não descontam. ✎ = direito alterado à mão (ex.: ano de admissão).</div>`;
+  el.innerHTML = `<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Colaborador</th><th>Direito ${FSAL.ano}</th><th>Transitados</th><th title="CCT ACA cl. 55.ª: 22 dias + 3/2/1 com até 1/2/3 faltas no ano anterior (baixas médicas contam; falta injustificada tira a majoração)">Sugestão CCT</th><th>Gozados</th><th>Pendentes</th><th>Saldo</th><th>Nota</th><th></th></tr></thead><tbody>${linhas || '<tr><td colspan="9">Sem colaboradores.</td></tr>'}</tbody></table></div>
+    <div style="font-size:.72rem;color:var(--text-muted);margin-top:.5rem">Saldo = direito + transitados − gozados. Pendentes ainda não descontam. ✎ = direito alterado à mão (ex.: ano de admissão). Sugestão CCT: põe o rato por cima para ver as faltas contadas; * = ano anterior incompleto no portal (confirma antes de usar).</div>`;
+}
+async function fsalUsarSugestao(username) {
+  const l = FSAL.linhas.find(x => x.username === username); if (!l || !l.sugestao) return;
+  const g = l.sugestao;
+  if (!confirm(`Pôr ${g.direito} dias de direito em ${FSAL.ano} para ${l.nome}?${g.parcial ? `\n\nAtenção: as faltas de ${g.anoFaltas} só estão no portal desde setembro de 2026.` : ''}`)) return;
+  const r = await assApi({ acao: 'feriasDefinirSaldo', username, ano: FSAL.ano, diasDireito: g.direito, diasTransitados: l.transitados || '',
+    nota: l.nota || `CCT ACA cl. 55.ª — ${g.faltas} falta(s) em ${g.anoFaltas}` });
+  if (!r || !r.ok) { alert((r && r.erro) || 'Não foi possível guardar.'); return; }
+  await fsalCarregar();
 }
 async function fsalGuardar(username) {
   const r = await assApi({ acao: 'feriasDefinirSaldo', username, ano: FSAL.ano,
