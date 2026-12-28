@@ -1808,7 +1808,7 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
     <div class="gestao-secao" id="aba-totalizador" hidden>
     <div class="cartao">
       <h2>🧮 Totalizador das lojas</h2>
-      <p class="rodape-nota" style="margin-bottom:1rem"><strong>Faturação</strong>: GSV, Total C/IVA (notas de crédito abatem). <strong>Carregamentos</strong>: Relatório de cobranças (carregamentos e pagamentos de fatura). <strong>Apurado ATM</strong> = Multibanco + VISA e <strong>Apurado em notas</strong> = numerário, tal como declarados nos apuros dos colaboradores (o que ainda não foi apurado não conta). Em cada linha: o valor do dia e, por baixo, o acumulado do mês até esse dia.</p>
+      <p class="rodape-nota" style="margin-bottom:1rem"><strong>Faturação</strong>: GSV, Total C/IVA e sem IVA (÷ 1,23; notas de crédito abatem). <strong>Carregamentos</strong>: Relatório de cobranças (carregamentos e pagamentos de fatura). <strong>Apurado ATM</strong> = Multibanco + VISA e <strong>Apurado em notas</strong> = numerário, tal como declarados nos apuros dos colaboradores (o que ainda não foi apurado não conta). Em cada linha: o valor do dia e, por baixo, o acumulado do mês até esse dia.</p>
       <div style="display:flex;gap:.6rem;align-items:flex-end;flex-wrap:wrap;margin-bottom:1rem">
         <div><label for="tot-dia" style="display:block;font-size:.75rem;font-weight:700;color:var(--text-muted);margin-bottom:.2rem">Dia</label><input type="date" id="tot-dia" onchange="carregarTotalizador()"></div>
         <button class="btn btn-secundario" onclick="carregarTotalizador()">🔄 Atualizar</button>
@@ -4343,7 +4343,10 @@ async function carregarTotalizador() {
   const cartao = (titulo, o, ehTotal) => `<div class="saldo-loja${ehTotal ? ' total' : ''}">
       <div class="saldo-loja-nome">${titulo}</div>
       <div class="saldo-loja-corpo">
-        ${LINHAS.map(([k, rot]) => `<div class="saldo-loja-linha tot"><span>${rot}</span><strong>${formatarEuro(o.dia[k])}</strong><span class="tot-mes">Mês: ${formatarEuro(o.mes[k])}</span></div>`).join('')}
+        ${LINHAS.map(([k, rot]) => k === 'faturacao'
+          // Faturação: C/IVA em destaque e, por baixo, sem IVA (2026-12-28).
+          ? `<div class="saldo-loja-linha tot"><span>${rot} c/ IVA</span><strong>${formatarEuro(o.dia.faturacao)}</strong><span class="tot-mes">s/ IVA: ${formatarEuro(o.dia.faturacaoSIVA)}</span><span class="tot-mes">Mês: ${formatarEuro(o.mes.faturacao)}</span><span class="tot-mes">Mês s/ IVA: ${formatarEuro(o.mes.faturacaoSIVA)}</span></div>`
+          : `<div class="saldo-loja-linha tot"><span>${rot}</span><strong>${formatarEuro(o.dia[k])}</strong><span class="tot-mes">Mês: ${formatarEuro(o.mes[k])}</span></div>`).join('')}
       </div>
     </div>`;
   el.innerHTML = ORDEM.map(([loja, curto]) => {
