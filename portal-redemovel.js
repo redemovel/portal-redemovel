@@ -52,6 +52,7 @@ const ACCOES_CLOUD_RUN = new Set([
   // Avisos de marcação no telemóvel — lista da equipa em Gestão (2026-12-12)
   'avisosListarEquipa',
   'feriasSaldos', 'feriasDefinirSaldo', 'listarFaltas',
+  'fechoEstado', 'fecharPeriodo', 'reabrirPeriodo', 'fechosListar',
 ]);
 
 // Único sítio que decide o destino de um pedido — usado tanto por api() como
@@ -663,6 +664,11 @@ async function assApi(payload) {
     listarFerias:'A carregar férias…', mapaMenusal:'A carregar mapa…',
     listarAprovacoes:'A carregar aprovações…'
   };
+  // Período fechado (Gestão → Fecho do mês): não deixa alterar datas desse período.
+  if (typeof fechoVerificarAccao === 'function' && SESSION && (SESSION.role === 'master' || /coord/i.test(SESSION.role || ''))) {
+    const bloqueio = await fechoVerificarAccao(payload);
+    if (bloqueio) { alert(bloqueio); return { ok: false, erro: bloqueio }; }
+  }
   showGlobalLoading(msgs[payload.acao] || 'A processar…');
   try {
     return await fetchComRetry(urlParaAccao(payload.acao), {...payload,username:SESSION.username,password:SESSION.password}, 3);
@@ -1944,6 +1950,183 @@ async function plGuardarHorario() {
 try { plInjetarSeparador(); } catch (_) {}
 
 // ═══════════════════════════════════════════════════════════════════════════
+//  GESTÃO → 🔒 FECHO DO MÊS (2026-12-30)
+// ═══════════════════════════════════════════════════════════════════════════
+// Período 26→25 (chave = mês do dia 25). Servidor: lib/fecho.js no Cloud Run
+// do registo de ponto. Lista de verificação, pré-visualização dos totais com a
+// compensação horas extra × faltas, fechar (só Master: guarda a fotografia),
+// reabrir com motivo, diferenças entre versões e Excel para a contabilidade.
+// Depois de fechado, o portal recusa alterações com datas desse período
+// (registos, exceções, atribuições, férias); o servidor recusa decidir
+// aprovações desse período.
+let FECHOS_CACHE = null;
+let FECHO_ATUAL = null;
+const FECHO_ACCOES_ESCRITA = new Set(['editarRegistoManual', 'apagarRegistoManual', 'criarRegistoManual', 'criarExcecaoDia', 'apagarExcecaoDia',
+  'atribuirSemana', 'apagarAtribuicaoSemana', 'editarAtribuicaoSemana', 'registarFerias', 'aprovarFerias', 'rejeitarFerias', 'apagarFerias', 'editarFerias']);
+function fechoPeriodoDaData(d) {
+  d = String(d || '').slice(0, 10); if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
+  let a = Number(d.slice(0, 4)), m = Number(d.slice(5, 7));
+  if (Number(d.slice(8)) >= 26) { m++; if (m === 13) { m = 1; a++; } }
+  return `${a}-${String(m).padStart(2, '0')}`;
+}
+function fechoPeriodoFechado(d) {
+  const p = fechoPeriodoDaData(d);
+  return p && (FECHOS_CACHE || []).find(f => f.periodo === p && f.estado === 'fechado') || null;
+}
+async function fechoCarregarLista() {
+  try { const r = await fetchComRetry(urlParaAccao('fechosListar'), { acao: 'fechosListar', username: SESSION.username, password: SESSION.password }, 2); FECHOS_CACHE = r && r.ok ? r.fechos : []; }
+  catch (_) { FECHOS_CACHE = []; }
+}
+// Datas que uma acção de escrita toca (as que se conseguem saber no portal).
+function fechoDatasDaAccao(p) {
+  const out = [];
+  const add = d => { if (d) out.push(String(d).slice(0, 10)); };
+  const intervalo = (a, b) => { if (!a) return; const fim = String(b || a).slice(0, 10); for (let d = new Date(String(a).slice(0, 10) + 'T12:00:00'); ; d.setDate(d.getDate() + 1)) { const iso = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); if (iso > fim) break; out.push(iso); if (out.length > 400) break; } };
+  if (p.excecao) add(p.excecao.data);
+  if (p.dados) add(p.dados.data);
+  if (p.semanaInicio) { const d = new Date(String(p.semanaInicio).slice(0, 10) + 'T12:00:00'); const f = new Date(d); f.setDate(d.getDate() + 6); intervalo(p.semanaInicio, f.toISOString().slice(0, 10)); }
+  if (p.ferias) intervalo(p.ferias.dataInicio, p.ferias.dataFim);
+  if (p.id) {
+    const procura = [typeof EDITOR_REGISTOS_CACHE !== 'undefined' ? EDITOR_REGISTOS_CACHE : [], (typeof PL !== 'undefined' && PL.excecoes) || [], typeof FERIAS_CACHE !== 'undefined' ? FERIAS_CACHE : [], typeof ATRIBUICOES_CACHE !== 'undefined' ? ATRIBUICOES_CACHE : [], (typeof PL !== 'undefined' && PL.atrib) || []];
+    for (const lista of procura) { const x = (lista || []).find(o => o && o.id === p.id); if (x) { if (x.dataInicio) intervalo(x.dataInicio, x.dataFim); else if (x.semanaInicio) { const d = new Date(String(x.semanaInicio).slice(0, 10) + 'T12:00:00'); const f = new Date(d); f.setDate(d.getDate() + 6); intervalo(x.semanaInicio, f.toISOString().slice(0, 10)); } else add(x.data); break; } }
+  }
+  return out;
+}
+async function fechoVerificarAccao(p) {
+  if (!FECHO_ACCOES_ESCRITA.has(p.acao)) return null;
+  if (FECHOS_CACHE === null) await fechoCarregarLista();
+  if (!FECHOS_CACHE.some(f => f.estado === 'fechado')) return null;
+  const d = fechoDatasDaAccao(p).find(x => fechoPeriodoFechado(x));
+  if (!d) return null;
+  const f = fechoPeriodoFechado(d);
+  return `O período de ${f.de.split('-').reverse().join('/')} a ${f.ate.split('-').reverse().join('/')} está fechado (dia ${d.split('-').reverse().join('/')}). Para alterar, o Master tem de o reabrir em Gestão → 🔒 Fecho do mês.`;
+}
+
+function fechoInjetarSeparador() {
+  const vista = document.getElementById('view-gestao');
+  if (!vista || document.getElementById('gpanel-fecho')) return;
+  const tabs = [...vista.querySelectorAll('.gestao-tab')];
+  if (!tabs.length) return;
+  const btn = document.createElement('button');
+  btn.className = 'gestao-tab'; btn.textContent = '🔒 Fecho do mês';
+  btn.onclick = function () { showGestaoTab('fecho', this); };
+  const antes = tabs.find(t => /Mapa Mensal/.test(t.textContent));
+  if (antes) antes.after(btn); else tabs[tabs.length - 1].after(btn);
+  const painel = document.createElement('div');
+  painel.className = 'gestao-panel'; painel.id = 'gpanel-fecho';
+  painel.innerHTML = `
+    <div style="display:flex;flex-wrap:wrap;gap:.75rem;align-items:flex-end;justify-content:space-between;margin-bottom:1rem">
+      <div style="font-size:.85rem;color:var(--text-muted);max-width:640px">Período de 26 a 25. Resolve a lista de verificação, confere os totais e fecha. O que fica fechado é o que vai para a contabilidade; depois disso o portal não deixa alterar registos, exceções, atribuições, férias nem aprovações desse período (o Master pode reabrir, com motivo).</div>
+      <div style="display:flex;gap:.5rem;align-items:flex-end"><div><label class="form-label">Período (mês do dia 25)</label><input type="month" class="form-input" id="fecho-periodo" style="width:auto;padding:.5rem .6rem"></div>
+      <button class="btn-primary" style="width:auto;padding:.6rem 1rem;background:var(--success)" onclick="fechoCarregar()">🔍 Ver</button></div>
+    </div>
+    <div id="fecho-conteudo"><div class="panel" style="text-align:center;color:var(--text-muted)">Escolhe o período e carrega em Ver.</div></div>`;
+  const ultimo = [...vista.querySelectorAll('.gestao-panel')].pop();
+  (ultimo ? ultimo.parentNode : vista).appendChild(painel);
+  const h = new Date(); let a = h.getFullYear(), m = h.getMonth() + 1; if (h.getDate() <= 25) { m--; if (m === 0) { m = 12; a--; } }
+  document.getElementById('fecho-periodo').value = `${a}-${String(m).padStart(2, '0')}`;
+}
+
+const FECHO_COLS = [['total', 'Total'], ['normal', 'Normal'], ['noturno', 'Nocturno'], ['sabado', 'Sábado'], ['domingo', 'Domingo'], ['feriado', 'Feriado'],
+  ['extraBrutoMin', 'Extra (bruto)'], ['faltaBrutaMin', 'Falta (bruta)'], ['compensadoMin', 'Compensado'], ['extraPrimeiraLiq', '1ª H. Extra'], ['extraSubsequenteLiq', 'H. Extra Seg.'], ['faltaLiqMin', 'Em falta']];
+const FECHO_DIAS = [['ferias', '🏖 Férias'], ['baixa_medica', '🏥 Baixa'], ['licenca', '📄 Licença'], ['outro', '❓ Outro']];
+const fechoData = d => String(d || '').slice(0, 10).split('-').reverse().join('/');
+
+async function fechoCarregar() {
+  const periodo = document.getElementById('fecho-periodo').value;
+  const el = document.getElementById('fecho-conteudo');
+  if (!periodo) return;
+  el.innerHTML = '<div class="panel" style="text-align:center;color:var(--text-muted)">A calcular… (pode demorar uns segundos)</div>';
+  const r = await assApi({ acao: 'fechoEstado', periodo });
+  if (!r || !r.ok) { el.innerHTML = `<div class="panel" style="color:var(--danger)">${esc((r && r.erro) || 'Erro ao carregar.')}</div>`; return; }
+  FECHO_ATUAL = r;
+  fechoRender();
+}
+
+function fechoRender() {
+  const r = FECHO_ATUAL, el = document.getElementById('fecho-conteudo'); if (!r) return;
+  const master = SESSION.role === 'master';
+  const fechado = r.fecho && r.fecho.estado === 'fechado';
+  const linhas = fechado && Array.isArray(r.fecho.snapshot) ? r.fecho.snapshot : r.mapaAtual;
+  const chk = r.checklist || { lista: {}, bloqueios: [] };
+  const L = chk.lista;
+  const bloco = (titulo, itens, fmt, bloqueia) => `<details ${itens.length && bloqueia ? 'open' : ''} style="border:1px solid var(--gray-light);border-radius:10px;padding:.5rem .8rem;margin-bottom:.5rem;background:${itens.length ? (bloqueia ? '#fef2f2' : '#fff7ed') : '#f0fdf4'}">
+      <summary style="cursor:pointer;font-weight:700;font-size:.85rem">${itens.length ? (bloqueia ? '⛔' : '⚠') : '✅'} ${titulo}: ${itens.length}</summary>
+      ${itens.length ? `<div style="font-size:.78rem;margin-top:.4rem;max-height:220px;overflow:auto">${itens.map(fmt).join('<br>')}</div>` : ''}</details>`;
+  const estadoHtml = fechado
+    ? `<span style="background:#e6f9f3;color:#00795a;border-radius:999px;padding:.35rem .8rem;font-weight:700;font-size:.82rem">🔒 Fechado · versão ${r.fecho.versao} · por ${esc(r.fecho.fechadoPor)} em ${esc(r.fecho.fechadoEm)}</span>`
+    : `<span style="background:#fff7ed;color:#b45309;border-radius:999px;padding:.35rem .8rem;font-weight:700;font-size:.82rem">🔓 Aberto${r.fecho && r.fecho.versao ? ` (reaberto — última versão fechada: ${r.fecho.versao})` : ''}</span>`;
+  const hist = (r.fecho && r.fecho.historico) || [];
+  const dif = (fechado && r.fecho.diferencasParaAnterior) || [];
+  const tabela = `<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Colaborador</th>${FECHO_COLS.map(([, t]) => `<th>${t}</th>`).join('')}${FECHO_DIAS.map(([, t]) => `<th>${t}</th>`).join('')}</tr></thead><tbody>
+    ${linhas.map(o => `<tr><td style="font-weight:700">${esc(o.nome)}</td>${FECHO_COLS.map(([k]) => `<td style="${k === 'faltaLiqMin' && o[k] ? 'color:var(--danger);font-weight:700' : k === 'compensadoMin' && o[k] ? 'color:#b45309' : ''}${k === 'total' ? ';font-weight:800' : ''}">${o[k] ? minParaHoraH(o[k]) : '—'}</td>`).join('')}${FECHO_DIAS.map(([k]) => `<td style="text-align:center">${o[k] || 0}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${1 + FECHO_COLS.length + FECHO_DIAS.length}">Sem dados.</td></tr>`}
+    </tbody></table></div>
+    <div style="font-size:.72rem;color:var(--text-muted);margin-top:.5rem">Compensado = horas extra que abatem às horas em falta no período (2h extra e 1h em falta → 1h extra e 0h em falta). Desconta primeiro na 1ª hora extra. Dias de férias/baixa/licença/outro = dias úteis dentro do período.</div>`;
+  el.innerHTML = `
+    <div style="display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;justify-content:space-between;margin-bottom:1rem">
+      <div><b>Período ${fechoData(r.de)} a ${fechoData(r.ate)}</b> &nbsp; ${estadoHtml}</div>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+        <button class="btn-primary" style="width:auto;padding:.55rem 1rem;background:var(--teal)" onclick="fechoExportarExcel()">⬇ Excel ${fechado ? '(fechado)' : '(pré-visualização)'}</button>
+        ${master && !fechado ? `<button class="btn-primary" style="width:auto;padding:.55rem 1rem;background:${chk.bloqueios.length ? '#9ab0b0' : 'var(--danger)'}" ${chk.bloqueios.length ? 'disabled title="Resolve primeiro os pontos ⛔ da lista"' : ''} onclick="fechoFechar()">🔒 Fechar período</button>` : ''}
+        ${master && fechado ? `<button class="btn-primary" style="width:auto;padding:.55rem 1rem;background:#b45309" onclick="fechoReabrir()">🔓 Reabrir</button>` : ''}
+      </div>
+    </div>
+    ${fechado ? '' : `<div class="panel" style="margin-bottom:1rem"><div style="font-weight:700;margin-bottom:.5rem">Lista de verificação</div>
+      ${chk.bloqueios.length ? `<div style="color:var(--danger);font-size:.82rem;margin-bottom:.5rem">Ainda não é possível fechar: ${esc(chk.bloqueios.join(' '))}</div>` : '<div style="color:#00795a;font-size:.82rem;margin-bottom:.5rem">✓ Pode fechar-se.</div>'}
+      ${bloco('Aprovações pendentes (Gestão → Aprovações)', L.aprovacoesPendentes || [], x => `${fechoData(x.data)} · ${esc(x.nome)} · ${esc(x.tipo)}`, true)}
+      ${bloco('Entradas sem saída (Gestão → Editor Registos)', L.entradasSemSaida || [], x => `${fechoData(x.data)} · ${esc(x.nome)} · conta ${minParaHoraH(x.horasMin)} em falta`, true)}
+      ${bloco('Férias/ausências pendentes (Gestão → Férias)', L.feriasPendentes || [], x => `${fechoData(x.de)}–${fechoData(x.ate)} · ${esc(x.nome)} · ${esc(x.tipo)}`, true)}
+      ${bloco('Dias sem registo (contam como falta — confirma se falta lançar férias, baixa ou uma exceção)', L.diasSemRegisto || [], x => `${fechoData(x.data)} · ${esc(x.nome)} · ${minParaHoraH(x.horasMin)}`, false)}
+    </div>`}
+    ${dif.length ? `<div class="panel" style="margin-bottom:1rem;border-left:3px solid #b45309"><div style="font-weight:700;margin-bottom:.4rem">Diferenças para a versão anterior (a comunicar à contabilidade como acerto)</div><div style="font-size:.8rem">${dif.map(d => `<b>${esc(d.nome)}</b>: ${d.mudancas.map(m => `${esc((FECHO_COLS.concat(FECHO_DIAS).find(c => c[0] === m.campo) || [m.campo, m.campo])[1])} ${['ferias', 'baixa_medica', 'licenca', 'outro'].includes(m.campo) ? m.antes + ' → ' + m.depois : minParaHoraH(m.antes) + ' → ' + minParaHoraH(m.depois)}`).join(' · ')}`).join('<br>')}</div></div>` : ''}
+    <div class="panel">${fechado ? '' : '<div style="font-size:.78rem;color:#b45309;margin-bottom:.5rem">Pré-visualização — os valores ainda podem mudar até o período ser fechado.</div>'}${tabela}</div>
+    ${hist.length ? `<div style="font-size:.75rem;color:var(--text-muted);margin-top:.6rem">Histórico: ${hist.map(h => `${esc(h.acao)}${h.versao ? ' v' + h.versao : ''} por ${esc(h.por)} em ${esc(h.em)}${h.motivo ? ' — "' + esc(h.motivo) + '"' : ''}`).join(' · ')}</div>` : ''}`;
+}
+
+async function fechoFechar() {
+  const r0 = FECHO_ATUAL; if (!r0) return;
+  if (!confirm(`Fechar o período de ${fechoData(r0.de)} a ${fechoData(r0.ate)}?\n\nFica guardada a fotografia dos totais (é o que vai para a contabilidade) e deixam de ser possíveis alterações com datas deste período.`)) return;
+  const r = await assApi({ acao: 'fecharPeriodo', periodo: r0.periodo });
+  if (!r || !r.ok) { alert((r && r.erro) || 'Não foi possível fechar.'); await fechoCarregar(); return; }
+  FECHOS_CACHE = null;
+  await fechoCarregar();
+  alert(`Período fechado (versão ${r.versao}).${r.diferencas && r.diferencas.length ? ' Há diferenças para a versão anterior — vê o quadro laranja.' : ''} Exporta o Excel para enviar à contabilidade.`);
+}
+async function fechoReabrir() {
+  const r0 = FECHO_ATUAL; if (!r0) return;
+  const motivo = prompt(`Reabrir o período de ${fechoData(r0.de)} a ${fechoData(r0.ate)}.\n\nMotivo (obrigatório):`);
+  if (!motivo || !motivo.trim()) return;
+  const r = await assApi({ acao: 'reabrirPeriodo', periodo: r0.periodo, motivo: motivo.trim() });
+  if (!r || !r.ok) { alert((r && r.erro) || 'Não foi possível reabrir.'); return; }
+  FECHOS_CACHE = null;
+  await fechoCarregar();
+}
+function fechoCarregarXLSX() {
+  if (window.XLSX) return Promise.resolve(window.XLSX);
+  return new Promise((ok, falha) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'; s.onload = () => ok(window.XLSX); s.onerror = () => falha(new Error('Não foi possível carregar a biblioteca do Excel.')); document.head.appendChild(s); });
+}
+async function fechoExportarExcel() {
+  const r = FECHO_ATUAL; if (!r) return;
+  let X; try { X = await fechoCarregarXLSX(); } catch (e) { alert(e.message); return; }
+  const fechado = r.fecho && r.fecho.estado === 'fechado';
+  const linhas = fechado && Array.isArray(r.fecho.snapshot) ? r.fecho.snapshot : r.mapaAtual;
+  const h = m => Math.round((Number(m) || 0) / 60 * 100) / 100;
+  const cab = ['Colaborador', ...FECHO_COLS.map(([, t]) => t + ' (h)'), ...FECHO_DIAS.map(([, t]) => t.replace(/^\S+\s/, '') + ' (dias)')];
+  const dados = linhas.map(o => [o.nome, ...FECHO_COLS.map(([k]) => h(o[k])), ...FECHO_DIAS.map(([k]) => o[k] || 0)]);
+  const topo = [[`Mapa de horas — período ${fechoData(r.de)} a ${fechoData(r.ate)}`], [fechado ? `FECHADO · versão ${r.fecho.versao} · por ${r.fecho.fechadoPor} em ${r.fecho.fechadoEm}` : 'PRÉ-VISUALIZAÇÃO (período ainda aberto)'], ['Horas extra compensam as horas em falta dentro do período; "1ª H. Extra", "H. Extra Seg." e "Em falta" já estão compensadas.'], []];
+  const ws = X.utils.aoa_to_sheet(topo.concat([cab], dados));
+  ws['!cols'] = [{ wch: 26 }].concat(cab.slice(1).map(() => ({ wch: 13 })));
+  const wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, 'Mapa');
+  const det = [['Colaborador', 'Data', 'Motivo', 'Previsto (h)', 'Trabalhado (h)', 'Em falta (h)']];
+  (r.mapaAtual || []).forEach(o => (o.faltasDias || []).forEach(d => det.push([o.nome, fechoData(d.data), ({ sem_registo: 'sem registo', sem_saida: 'entrada sem saída', parcial: 'horário não cumprido' })[d.motivo] || d.motivo, h(d.previstoMin), h(d.trabalhadoMin), h(d.faltaMin)])));
+  const ws2 = X.utils.aoa_to_sheet(det); ws2['!cols'] = [{ wch: 26 }, { wch: 12 }, { wch: 22 }, { wch: 12 }, { wch: 14 }, { wch: 12 }];
+  X.utils.book_append_sheet(wb, ws2, 'Faltas (detalhe)');
+  X.writeFile(wb, `mapa_horas_${r.periodo}${fechado ? '_fechado_v' + r.fecho.versao : '_previsualizacao'}.xlsx`);
+}
+try { fechoInjetarSeparador(); } catch (_) {}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
 //  SALDO DE FÉRIAS (2026-12-28) — Gestão → Férias e "As Minhas Férias"
 // ═══════════════════════════════════════════════════════════════════════════
 // Servidor: lib/feriasSaldo.js no Cloud Run do registo de ponto. Direito por
@@ -2042,6 +2225,7 @@ function showGestaoTab(id, btn) {
   if (id==='turnos') carregarTurnos();
   if (id==='avisos') carregarAvisosEquipa();
   if (id==='planear') plAbrir();
+  if (id==='fecho') { fechoInjetarSeparador(); fechoCarregar(); }
   if (id==='ferias') fsalInjetar();
   if (id==='balizas') carregarBalizas();
   if (id==='horarios') {
@@ -3773,7 +3957,10 @@ async function carregarMapa() {
   r.colaboradores.sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt', { sensitivity: 'base' }));
   const container=document.getElementById('mapa-conteudo');
   if (!r.colaboradores.length) { container.innerHTML='<div style="text-align:center;padding:2rem;color:var(--text-muted)">Sem registos neste período.</div>'; return; }
+  if (FECHOS_CACHE === null) await fechoCarregarLista();
+  const fechoDoMapa = fechoPeriodoFechado(r.periodoFim);
   container.innerHTML=`<div style="margin-bottom:1rem;font-size:.82rem;color:var(--text-muted)">Período: ${assFormatarData(r.periodoInicio)} a ${assFormatarData(r.periodoFim)}</div>
+  ${fechoDoMapa ? `<div style="background:#e6f9f3;border:1px solid #99e0c8;color:#00795a;border-radius:10px;padding:.6rem .9rem;margin-bottom:1rem;font-size:.82rem">🔒 Período fechado (versão ${fechoDoMapa.versao}, por ${esc(fechoDoMapa.fechadoPor)} em ${esc(fechoDoMapa.fechadoEm)}). Os valores oficiais, já com a compensação horas extra × faltas, estão em <b>Gestão → 🔒 Fecho do mês</b>.</div>` : ''}
   <table class="tbl"><thead><tr><th>Colaborador</th><th>Normal</th><th>Nocturno</th><th>Sábado</th><th>Domingo</th><th>Feriado</th><th>1ª H. Extra</th><th>H. Extra Seg.</th><th>Total</th><th title="Horário estipulado não cumprido: chegar tarde, sair cedo, pausa a mais, dia sem registo ou entrada sem saída (férias, baixas e feriados não contam). Põe o rato por cima do valor para ver os dias.">⛔ Em falta</th><th>Distribuição</th><th>🏖 Férias</th><th>🏥 Baixa</th><th>📄 Licença</th><th>❓ Outro</th></tr></thead><tbody>
   ${r.colaboradores.map(col=>{const t=col.totais,total=t.total||1,a=col.ausencias||{};return `<tr><td style="font-weight:700">${esc(col.nome)}</td><td>${minParaHoraH(t.normal)}</td><td style="color:#1e40af">${minParaHoraH(t.noturno)}</td><td style="color:#d97706">${minParaHoraH(t.sabado)}</td><td style="color:var(--danger)">${minParaHoraH(t.domingo)}</td><td style="color:#7c3aed">${minParaHoraH(t.feriado)}</td><td title="${esc(col.extraDet)}" style="color:#dc2626;cursor:${t.extraPrimeira ? 'help' : 'default'}">${minParaHoraH(t.extraPrimeira)}</td><td title="${esc(col.extraDet)}" style="color:#f97316;cursor:${t.extraSubsequente ? 'help' : 'default'}">${minParaHoraH(t.extraSubsequente)}</td><td style="font-weight:800">${minParaHoraH(t.total)}</td><td title="${esc(col.emFalta.detalhe)}" style="color:${col.emFalta.min ? 'var(--danger)' : 'var(--text-muted)'};font-weight:${col.emFalta.min ? 700 : 400};cursor:${col.emFalta.min ? 'help' : 'default'}">${col.emFalta.erro ? '<span style="color:#b45309">⚠</span>' : col.emFalta.min ? minParaHoraH(col.emFalta.min) : '—'}</td><td style="min-width:120px"><div class="hora-bar">${barra('normal',t.normal,total)}${barra('noturno',t.noturno,total)}${barra('sabado',t.sabado,total)}${barra('domingo',t.domingo,total)}${barra('feriado',t.feriado,total)}${barra('extraPrimeira',t.extraPrimeira,total)}${barra('extraSubsequente',t.extraSubsequente,total)}</div></td><td style="text-align:center">${a.ferias||0}</td><td style="text-align:center">${a.baixa_medica||0}</td><td style="text-align:center">${a.licenca||0}</td><td style="text-align:center">${a.outro||0}</td></tr>`;}).join('')}</tbody></table>`;
 }
