@@ -2191,13 +2191,13 @@ async function fsalUsarSugestao(username) {
   const l = FSAL.linhas.find(x => x.username === username); if (!l || !l.sugestao) return;
   const g = l.sugestao;
   if (!confirm(`Pôr ${g.direito} dias de direito em ${FSAL.ano} para ${l.nome}?${g.parcial ? `\n\nAtenção: as faltas de ${g.anoFaltas} só estão no portal desde setembro de 2026.` : ''}`)) return;
-  const r = await assApi({ acao: 'feriasDefinirSaldo', username, ano: FSAL.ano, diasDireito: g.direito, diasTransitados: l.transitados || '',
+  const r = await assApi({ acao: 'feriasDefinirSaldo', colaborador: username, ano: FSAL.ano, diasDireito: g.direito, diasTransitados: l.transitados || '',
     nota: l.nota || `CCT ACA cl. 55.ª — ${g.faltas} falta(s) em ${g.anoFaltas}` });
   if (!r || !r.ok) { alert((r && r.erro) || 'Não foi possível guardar.'); return; }
   await fsalCarregar();
 }
 async function fsalGuardar(username) {
-  const r = await assApi({ acao: 'feriasDefinirSaldo', username, ano: FSAL.ano,
+  const r = await assApi({ acao: 'feriasDefinirSaldo', colaborador: username, ano: FSAL.ano,
     diasDireito: document.getElementById('fsal-dir').value.trim(), diasTransitados: document.getElementById('fsal-tra').value.trim(),
     nota: document.getElementById('fsal-nota').value.trim() });
   if (!r || !r.ok) { alert((r && r.erro) || 'Não foi possível guardar.'); return; }
