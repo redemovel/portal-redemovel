@@ -336,7 +336,7 @@ async function mostrarVistaInicial() {
 
 function doLogout() {
   SESSION = SESSION ? { ip: SESSION.ip, local: SESSION.local } : null;
-  ASS_ATRIB_CACHE = null; ASS_HORARIOS_CACHE = null; ASS_TURNOS_CACHE = null;
+  ASS_ATRIB_CACHE = null; ASS_HORARIOS_CACHE = null; ASS_TURNOS_CACHE = null; ASS_EXCECOES_CACHE = []; ASS_AUSENCIAS_CACHE = [];
   try { sessionStorage.removeItem('rmSession'); sessionStorage.removeItem('rmView'); } catch(_) {}
   document.getElementById('dashboard-page').style.display='none';
   document.getElementById('inp-user').value='';
@@ -649,6 +649,11 @@ let ASS_CLOCK_OK = false;
 let ASS_ATRIB_CACHE = null;    // todas as atribuições do próprio utilizador (todas as semanas) — evita repetir o pedido em assCarregarProximosDias
 let ASS_HORARIOS_CACHE = null; // todos os horários tipo semanais
 let ASS_TURNOS_CACHE = null;   // todos os turnos tipo
+// 2026-12-30: exceções do dia (trocas, folgas, tardes dispensadas) e ausências
+// aprovadas do próprio, de hoje em diante — vêm no carregarArranqueAssiduidade.
+let ASS_EXCECOES_CACHE = [];
+let ASS_AUSENCIAS_CACHE = [];
+const ASS_TIPO_AUSENCIA = { ferias: '🏖 Férias', baixa_medica: '🏥 Baixa médica', licenca: '📄 Licença', outro: '❓ Ausência' };
 
 async function assApi(payload) {
   const msgs = {
@@ -699,6 +704,11 @@ async function assIniciar() {
   const rTurnos  = {ok: rArranque.ok, turnos: rArranque.turnos || []};
   const rLoc     = {ok: rArranque.ok, locais: rArranque.locais || []};
   const rMeu     = {ok: rArranque.ok, registo: rArranque.registoHoje || null};
+  if (rArranque.ok) {
+    ASS_EXCECOES_CACHE = rArranque.excecoes || [];
+    ASS_AUSENCIAS_CACHE = rArranque.ausencias || [];
+    (rArranque.turnosExcecoes || []).forEach(t => { if (!rTurnos.turnos.some(x => x.id === t.id)) rTurnos.turnos.push(t); });
+  }
 
   // Guardar em cache para reutilização (assCarregarProximosDias, assCarregarMaisDias)
   if (rAtrib.ok)   ASS_ATRIB_CACHE = rAtrib.atribuicoes;
@@ -727,6 +737,17 @@ async function assIniciar() {
     }
   }
 
+  // Exceção de hoje (troca a pedido, folga, tarde dispensada) prevalece sobre
+  // o horário semanal — é a mesma regra que o servidor usa no registo.
+  let ASS_FOLGA_HOJE_POR_EXCECAO = false;
+  const dHoje = dt.getFullYear()+'-'+String(dt.getMonth()+1).padStart(2,'0')+'-'+String(dt.getDate()).padStart(2,'0');
+  const excHoje = ASS_EXCECOES_CACHE.find(e => e.data === dHoje);
+  if (excHoje) {
+    const t = excHoje.turnoTipoId ? rTurnos.turnos.find(x => x.id === excHoje.turnoTipoId) : null;
+    if (t && Number(t.fimMin) > Number(t.inicioMin)) { ASS_TURNO_ID = t.id; ASS_LOCAL_ID = excHoje.localId || t.localId || ASS_LOCAL_ID; }
+    else { ASS_TURNO_ID = null; ASS_FOLGA_HOJE_POR_EXCECAO = true; if (excHoje.localId) ASS_LOCAL_ID = excHoje.localId; }
+  }
+
   // Fallback: se não houver atribuição, usar 1º local
   if (!ASS_LOCAL_ID && rLoc.ok && rLoc.locais.length) ASS_LOCAL_ID = rLoc.locais[0].id;
 
@@ -752,8 +773,9 @@ async function assIniciar() {
       document.getElementById('ass-turno').textContent = 'Sem turno atribuído';
     }
   } else {
-    document.getElementById('ass-turno').textContent = 'Sem turno atribuído';
+    document.getElementById('ass-turno').textContent = ASS_FOLGA_HOJE_POR_EXCECAO ? 'Folga (alteração ao horário)' : 'Sem turno atribuído';
   }
+  if (excHoje && !ASS_FOLGA_HOJE_POR_EXCECAO && ASS_TURNO_ID) document.getElementById('ass-turno').textContent = '⚡ ' + document.getElementById('ass-turno').textContent;
 
   // Botão de ponto disponível JÁ — não espera pela lista de colegas (era o gargalo antigo)
   assAtualizarUI();
@@ -1212,7 +1234,29 @@ async function assCarregarProximosDias() {
     let lojaName = '—';
 
     const atrib = atribsPorSemana[semKey];
-    if (atrib) {
+    const aus = ASS_AUSENCIAS_CACHE.find(f => f.dataInicio <= diaStr && f.dataFim >= diaStr);
+    const exc = ASS_EXCECOES_CACHE.find(e => e.data === diaStr);
+    if (aus) {
+      // Férias / baixa aprovadas prevalecem sobre o horário.
+      if (atrib) lojaName = (LOCAIS_CACHE.find(l => l.id === atrib.localId) || {}).nome || atrib.localId;
+      conteudoTurno = '<span style="background:#fff7ed;color:#b45309;border-radius:5px;padding:2px 8px;font-weight:600;font-size:.78rem">' + (ASS_TIPO_AUSENCIA[aus.tipo] || ASS_TIPO_AUSENCIA.outro) + '</span>';
+    } else if (exc) {
+      // Exceção do dia (troca a pedido, folga, tarde dispensada…) — é este o horário a cumprir.
+      const t = exc.turnoTipoId ? turnos.find(x => x.id === exc.turnoTipoId) : null;
+      const trabalha = t && Number(t.fimMin) > Number(t.inicioMin);
+      const locId = exc.localId || (t && t.localId) || (atrib && atrib.localId);
+      lojaName = (LOCAIS_CACHE.find(l => l.id === locId) || {}).nome || locId || '—';
+      const dica = esc(exc.motivo ? 'Alterado: ' + exc.motivo : 'Alteração ao horário deste dia');
+      if (trabalha) {
+        const pausasInfo = [];
+        for (let n = 1; n <= 3; n++) if (t['pausa'+n+'InicioMin'] !== '' && t['pausa'+n+'InicioMin'] != null && t['pausa'+n+'FimMin'] !== '' && t['pausa'+n+'FimMin'] != null) pausasInfo.push(minParaHora(t['pausa'+n+'InicioMin'])+'–'+minParaHora(t['pausa'+n+'FimMin']));
+        conteudoTurno = '<span title="'+dica+'" style="background:#fef3c7;color:#92400e;border-radius:5px;padding:2px 8px;font-weight:600;font-size:.78rem">⚡ '+esc(t.nome)+': '+minParaHora(t.inicioMin)+'–'+minParaHora(t.fimMin)+'</span>'
+          + (pausasInfo.length ? '<span style="color:var(--text-muted);font-size:.7rem;margin-left:.5rem">⏸ '+pausasInfo.join(', ')+'</span>' : '')
+          + (exc.motivo ? '<span style="color:#92400e;font-size:.68rem;margin-left:.5rem">'+esc(exc.motivo)+'</span>' : '');
+      } else {
+        conteudoTurno = '<span title="'+dica+'" style="color:#92400e;font-style:italic;font-size:.78rem;font-weight:600">⚡ Folga</span>' + (exc.motivo ? '<span style="color:#92400e;font-size:.68rem;margin-left:.5rem">'+esc(exc.motivo)+'</span>' : '');
+      }
+    } else if (atrib) {
       const loc = LOCAIS_CACHE.find(l => l.id === atrib.localId);
       lojaName = loc?.nome || atrib.localId;
       const horario = horarios.find(h => h.id === atrib.horarioTipoId);
@@ -3651,13 +3695,42 @@ window.carregarMapaFerias = carregarMapaFerias;
 async function carregarMapa() {
   const localId=document.getElementById('mapa-local').value, mesAno=document.getElementById('mapa-mes').value;
   if (!mesAno) { alert('Seleciona um mês no Mapa Mensal.'); return; }
+  if (!TURNOS_TODOS.length) await carregarTurnos();
   const r=await assApi({acao:'mapaMenusal',mesAno,localId}); if (!r.ok) return;
   MAPA_CACHE=r;
+  r.colaboradores.forEach(col => { col.emFalta = mapaHorasEmFalta(col.dias || []); });
   const container=document.getElementById('mapa-conteudo');
   if (!r.colaboradores.length) { container.innerHTML='<div style="text-align:center;padding:2rem;color:var(--text-muted)">Sem registos neste período.</div>'; return; }
   container.innerHTML=`<div style="margin-bottom:1rem;font-size:.82rem;color:var(--text-muted)">Período: ${assFormatarData(r.periodoInicio)} a ${assFormatarData(r.periodoFim)}</div>
-  <table class="tbl"><thead><tr><th>Colaborador</th><th>Normal</th><th>Nocturno</th><th>Sábado</th><th>Domingo</th><th>Feriado</th><th>1ª H. Extra</th><th>H. Extra Seg.</th><th>Total</th><th>Distribuição</th><th>🏖 Férias</th><th>🏥 Baixa</th><th>📄 Licença</th><th>❓ Outro</th></tr></thead><tbody>
-  ${r.colaboradores.map(col=>{const t=col.totais,total=t.total||1,a=col.ausencias||{};return `<tr><td style="font-weight:700">${esc(col.nome)}</td><td>${minParaHoraH(t.normal)}</td><td style="color:#1e40af">${minParaHoraH(t.noturno)}</td><td style="color:#d97706">${minParaHoraH(t.sabado)}</td><td style="color:var(--danger)">${minParaHoraH(t.domingo)}</td><td style="color:#7c3aed">${minParaHoraH(t.feriado)}</td><td style="color:#dc2626">${minParaHoraH(t.extraPrimeira)}</td><td style="color:#f97316">${minParaHoraH(t.extraSubsequente)}</td><td style="font-weight:800">${minParaHoraH(t.total)}</td><td style="min-width:120px"><div class="hora-bar">${barra('normal',t.normal,total)}${barra('noturno',t.noturno,total)}${barra('sabado',t.sabado,total)}${barra('domingo',t.domingo,total)}${barra('feriado',t.feriado,total)}${barra('extraPrimeira',t.extraPrimeira,total)}${barra('extraSubsequente',t.extraSubsequente,total)}</div></td><td style="text-align:center">${a.ferias||0}</td><td style="text-align:center">${a.baixa_medica||0}</td><td style="text-align:center">${a.licenca||0}</td><td style="text-align:center">${a.outro||0}</td></tr>`;}).join('')}</tbody></table>`;
+  <table class="tbl"><thead><tr><th>Colaborador</th><th>Normal</th><th>Nocturno</th><th>Sábado</th><th>Domingo</th><th>Feriado</th><th>1ª H. Extra</th><th>H. Extra Seg.</th><th>Total</th><th title="Horas previstas no turno e não cumpridas (saída antes da hora, entrada depois da hora, pausa a mais). Põe o rato por cima do valor para ver os dias.">⛔ Em falta</th><th>Distribuição</th><th>🏖 Férias</th><th>🏥 Baixa</th><th>📄 Licença</th><th>❓ Outro</th></tr></thead><tbody>
+  ${r.colaboradores.map(col=>{const t=col.totais,total=t.total||1,a=col.ausencias||{};return `<tr><td style="font-weight:700">${esc(col.nome)}</td><td>${minParaHoraH(t.normal)}</td><td style="color:#1e40af">${minParaHoraH(t.noturno)}</td><td style="color:#d97706">${minParaHoraH(t.sabado)}</td><td style="color:var(--danger)">${minParaHoraH(t.domingo)}</td><td style="color:#7c3aed">${minParaHoraH(t.feriado)}</td><td style="color:#dc2626">${minParaHoraH(t.extraPrimeira)}</td><td style="color:#f97316">${minParaHoraH(t.extraSubsequente)}</td><td style="font-weight:800">${minParaHoraH(t.total)}</td><td title="${esc(col.emFalta.detalhe)}" style="color:${col.emFalta.min ? 'var(--danger)' : 'var(--text-muted)'};font-weight:${col.emFalta.min ? 700 : 400};cursor:${col.emFalta.min ? 'help' : 'default'}">${col.emFalta.min ? minParaHoraH(col.emFalta.min) : '—'}</td><td style="min-width:120px"><div class="hora-bar">${barra('normal',t.normal,total)}${barra('noturno',t.noturno,total)}${barra('sabado',t.sabado,total)}${barra('domingo',t.domingo,total)}${barra('feriado',t.feriado,total)}${barra('extraPrimeira',t.extraPrimeira,total)}${barra('extraSubsequente',t.extraSubsequente,total)}</div></td><td style="text-align:center">${a.ferias||0}</td><td style="text-align:center">${a.baixa_medica||0}</td><td style="text-align:center">${a.licenca||0}</td><td style="text-align:center">${a.outro||0}</td></tr>`;}).join('')}</tbody></table>`;
+}
+
+// 2026-12-30, pedido do Ricardo: o Mapa Mensal mostrava as horas trabalhadas
+// e as extra, mas não as que faltaram (ex.: turno até às 18h, saiu às 17h →
+// 7h em vez de 8h, sem aparecer a 1h em falta). Por registo com saída:
+//   previsto = (saída prevista − entrada prevista) − pausas do turno
+//              (a partir de 10/12/2026, turnos > 6h descontam pelo menos 1h —
+//              a mesma regra da pausa mínima do registo de ponto);
+//   em falta = previsto − total trabalhado (se positivo).
+// O total trabalhado já vem com as decisões das Aprovações: uma saída
+// antecipada aprovada com a hora prevista não conta como falta.
+// Não inclui dias em que a pessoa tinha turno e não registou ponto nenhum.
+function mapaHorasEmFalta(dias) {
+  let min = 0; const linhas = [];
+  dias.forEach(r => {
+    if (r.saidaRealMin === '' || r.saidaRealMin == null || r.entradaPrevMin === '' || r.entradaPrevMin == null || r.saidaPrevMin === '' || r.saidaPrevMin == null) return;
+    const dur = Number(r.saidaPrevMin) - Number(r.entradaPrevMin);
+    if (!(dur > 0)) return;
+    const t = r.turnoTipoId ? turnoPorId(r.turnoTipoId) : null;
+    let p = 0;
+    if (t) for (let n = 1; n <= 3; n++) { const a = t['pausa'+n+'InicioMin'], b = t['pausa'+n+'FimMin']; if (a !== '' && a != null && b !== '' && b != null && Number(b) > Number(a)) p += Number(b) - Number(a); }
+    if (String(r.data).slice(0, 10) >= '2026-12-10' && dur > 360) p = Math.max(p, 60);
+    const previsto = dur - p, feito = Number(r.totalTrabalhadoMin) || 0;
+    const falta = previsto - feito;
+    if (falta >= 1) { min += falta; linhas.push(`${assFormatarData(String(r.data).slice(0,10))}: ${minParaHoraH(falta)} (previsto ${minParaHoraH(previsto)}, trabalhado ${minParaHoraH(feito)})`); }
+  });
+  return { min, detalhe: linhas.length ? linhas.join('\n') : 'Sem horas em falta' };
 }
 
 function barra(tipo,val,total) { if(!val) return ''; const pct=Math.round((val/total)*100); return `<div class="hora-seg ${tipo}" style="width:${pct}%" title="${tipo}: ${minParaHoraH(val)}"></div>`; }
