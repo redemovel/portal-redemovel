@@ -52,7 +52,7 @@ const ACCOES_CLOUD_RUN = new Set([
   // Avisos de marcação no telemóvel — lista da equipa em Gestão (2026-12-12)
   'avisosListarEquipa',
   'feriasSaldos', 'feriasDefinirSaldo', 'listarFaltas',
-  'fechoEstado', 'fecharPeriodo', 'reabrirPeriodo', 'fechosListar',
+  'fechoEstado', 'fecharPeriodo', 'reabrirPeriodo', 'fechosListar', 'recategorizarRegisto',
 ]);
 
 // Único sítio que decide o destino de um pedido — usado tanto por api() como
@@ -2443,8 +2443,19 @@ async function guardarRegistoEditado() {
   };
   const r = await assApi({ acao: 'editarRegistoManual', id, patch, motivo });
   if (!r.ok) { showAlert(err, r.erro); return; }
+  await recategorizarDepoisDoEditor(id);
   closeModal('modal-editar-registo');
   buscarRegistosEditor();
+}
+
+// 2026-12-30: o Editor grava pela Apps Script (classificação antiga); a seguir o
+// Cloud Run reclassifica o registo com as regras actuais (nocturno acumula,
+// sábado do horário = dia de semana, pausa mínima, extras sem aprovação).
+async function recategorizarDepoisDoEditor(id) {
+  try {
+    const r = await assApi({ acao: 'recategorizarRegisto', id });
+    if (!r || !r.ok) console.warn('recategorizarRegisto falhou', r && r.erro);
+  } catch (e) { console.warn('recategorizarRegisto falhou', e); }
 }
 
 async function apagarRegistoEditor(id, dataLabel) {
@@ -2485,6 +2496,7 @@ async function guardarRegistoCriado() {
   if (!motivo || !motivo.trim()) { showAlert(err, 'Motivo obrigatório.'); return; }
   const r = await assApi({ acao: 'criarRegistoManual', dados });
   if (!r.ok) { showAlert(err, r.erro); return; }
+  if (r.id) await recategorizarDepoisDoEditor(r.id);
   closeModal('modal-criar-registo');
   buscarRegistosEditor();
 }
