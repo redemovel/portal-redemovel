@@ -2066,7 +2066,7 @@ function showGestaoTab(id, btn) {
     const anoInp=document.getElementById('mapaferias-ano');
     if (anoInp && !anoInp.value) anoInp.value = new Date().getFullYear();
   }
-  if (id==='aprovacoes') carregarAprovacoes();
+  if (id==='aprovacoes') { aprovInjetarFiltros(); carregarAprovacoes(); }
   if (id==='mapa') {
     popularSelectLocal('mapa-local');
     const optTodos = document.querySelector('#mapa-local option[value=""]');
@@ -3533,9 +3533,38 @@ async function guardarPedidoFerias() {
 // ═══════════════════════════════════════
 //  APROVAÇÕES
 // ═══════════════════════════════════════
+// 2026-12-30: filtros de colaborador, datas e tipo (o "Todas" não aparecia —
+// o valor vazio era trocado por 'pendente' — e não havia forma de procurar).
+async function aprovInjetarFiltros() {
+  const sel = document.getElementById('aprov-filtro');
+  if (!sel || document.getElementById('aprov-f-colab')) return;
+  if (!COLABORADORES_CACHE.length) await carregarColaboradoresCache();
+  const barra = sel.parentElement;
+  barra.style.cssText = 'display:flex;flex-wrap:wrap;gap:.5rem;align-items:flex-end;justify-content:flex-end;margin-bottom:1.25rem';
+  const colabs = COLABORADORES_CACHE.slice().sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt', { sensitivity: 'base' }));
+  barra.insertAdjacentHTML('afterbegin', `
+    <select class="form-input" style="width:auto" id="aprov-f-colab"><option value="">Todos os colaboradores</option>${colabs.map(c => `<option value="${esc(c.username)}">${esc(c.nome)}</option>`).join('')}</select>
+    <select class="form-input" style="width:auto" id="aprov-f-tipo"><option value="">Todos os tipos</option><option value="entrada_fora_janela">⏰ Entrada fora de janela</option><option value="saida_fora_janela">⏰ Saída fora de janela</option><option value="pedido_hora_extra">🕐 Pedido de hora extra</option><option value="pedido_entrada_antecipada">🕐 Entrada antecipada</option><option value="entrada_local_diferente">📍 Local diferente</option></select>
+    <label style="font-size:.72rem;color:var(--text-muted)">De<input type="date" class="form-input" id="aprov-f-de" style="width:auto;padding:.5rem"></label>
+    <label style="font-size:.72rem;color:var(--text-muted)">Até<input type="date" class="form-input" id="aprov-f-ate" style="width:auto;padding:.5rem"></label>`);
+  sel.insertAdjacentHTML('afterend', '<button class="btn-primary" style="width:auto;padding:.6rem 1rem;background:var(--success)" onclick="carregarAprovacoes()">🔍 Procurar</button>');
+  sel.onchange = null;
+  const op = [...sel.options].find(o => o.value === ''); if (op) op.textContent = 'Todas (decididas e pendentes)';
+  [...sel.options].forEach(o => { if (o.value === 'pendente') o.textContent = 'Só pendentes'; });
+}
 async function carregarAprovacoes() {
-  const estado=document.getElementById('aprov-filtro')?.value||'pendente';
-  const r=await assApi({acao:'listarAprovacoes',filtros:{estado:estado||undefined}}); if (!r.ok) return;
+  const selE = document.getElementById('aprov-filtro');
+  const estado = selE ? selE.value : 'pendente';
+  const v = id => (document.getElementById(id) || {}).value || '';
+  const filtros = {};
+  if (estado) filtros.estado = estado;
+  if (v('aprov-f-colab')) filtros.colaborador = v('aprov-f-colab');
+  if (v('aprov-f-tipo')) filtros.tipo = v('aprov-f-tipo');
+  if (v('aprov-f-de')) filtros.de = v('aprov-f-de');
+  if (v('aprov-f-ate')) filtros.ate = v('aprov-f-ate');
+  // "Todas" sem colaborador nem datas traria a colecção inteira: limita aos últimos 60 dias.
+  if (!estado && !filtros.colaborador && !filtros.de) { const d = new Date(); d.setDate(d.getDate() - 60); filtros.de = d.toISOString().slice(0, 10); const el = document.getElementById('aprov-f-de'); if (el) el.value = filtros.de; }
+  const r=await assApi({acao:'listarAprovacoes',filtros}); if (!r.ok) return;
   APROVACOES_CACHE = r.aprovacoes;
   const lista=document.getElementById('lista-aprovacoes');
   if (!r.aprovacoes.length) { lista.innerHTML='<div style="text-align:center;padding:1.5rem;color:var(--text-muted)">Sem aprovações para mostrar.</div>'; return; }
