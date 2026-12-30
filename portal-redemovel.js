@@ -51,7 +51,7 @@ const ACCOES_CLOUD_RUN = new Set([
   'ocupacaoDiaria',
   // Avisos de marcação no telemóvel — lista da equipa em Gestão (2026-12-12)
   'avisosListarEquipa',
-  'feriasSaldos', 'feriasDefinirSaldo',
+  'feriasSaldos', 'feriasDefinirSaldo', 'listarFaltas',
 ]);
 
 // Único sítio que decide o destino de um pedido — usado tanto por api() como
@@ -1299,7 +1299,42 @@ function assCarregarMaisDias() {
   assCarregarProximosDias();
 }
 
+// "As minhas faltas" (2026-12-30): o colaborador vê, no período 26→25 em curso,
+// os dias em que o horário não foi cumprido (o mesmo cálculo do Mapa Mensal).
+let ASS_FALTAS_PEDIDO_EM = 0;
+async function assMostrarMinhasFaltas() {
+  if (Date.now() - ASS_FALTAS_PEDIDO_EM < 5000) return; // assMostrarMeusRegistos corre 2× no arranque
+  ASS_FALTAS_PEDIDO_EM = Date.now();
+  const painelMeus = document.getElementById('ass-meus-registos');
+  if (!painelMeus || !SESSION) return;
+  let el = document.getElementById('ass-minhas-faltas');
+  if (!el) {
+    const caixa = document.createElement('div'); caixa.className = 'panel';
+    caixa.innerHTML = '<div class="panel-header"><div class="panel-title"><div class="dot" style="background:var(--danger)"></div>As minhas horas em falta</div><span class="panel-badge" id="ass-faltas-periodo">—</span></div><div id="ass-minhas-faltas" style="font-size:.8rem"></div>';
+    const painelPai = painelMeus.closest('.panel');
+    if (!painelPai) return;
+    painelPai.after(caixa);
+    el = document.getElementById('ass-minhas-faltas');
+  }
+  const h = new Date(); const d = h.getDate();
+  const iso = x => x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0');
+  const ini = new Date(h.getFullYear(), h.getMonth() - (d >= 26 ? 0 : 1), 26), fim = new Date(ini.getFullYear(), ini.getMonth() + 1, 25);
+  document.getElementById('ass-faltas-periodo').textContent = `${String(ini.getDate()).padStart(2,'0')}/${String(ini.getMonth()+1).padStart(2,'0')} a ${String(fim.getDate()).padStart(2,'0')}/${String(fim.getMonth()+1).padStart(2,'0')}`;
+  el.innerHTML = '<div style="color:var(--text-muted);padding:.5rem">A carregar…</div>';
+  const r = await assApi({ acao: 'listarFaltas', de: iso(ini), ate: iso(fim) });
+  if (!r || !r.ok) { el.innerHTML = '<div style="color:var(--text-muted);padding:.5rem">Não foi possível carregar.</div>'; return; }
+  const o = r.porUser && r.porUser[SESSION.username];
+  if (!o || !o.dias.length) { el.innerHTML = '<div style="color:#00a878;padding:.5rem;font-weight:600">✓ Horário cumprido neste período.</div>'; return; }
+  el.innerHTML = o.dias.slice().reverse().map(x => '<div style="display:grid;grid-template-columns:90px 1fr auto;gap:.5rem;padding:.5rem .8rem;border-radius:8px;background:#fef2f2;margin-bottom:.35rem;align-items:center">'
+      + '<div style="font-weight:700">' + assFormatarData(x.data) + '</div>'
+      + '<div style="color:var(--text-muted)">' + esc(FALTA_MOTIVO[x.motivo] || x.motivo) + (x.motivo === 'parcial' ? ' · previsto ' + minParaHoraH(x.previstoMin) + ', trabalhado ' + minParaHoraH(x.trabalhadoMin) : '') + '</div>'
+      + '<div style="font-weight:800;color:var(--danger)">−' + minParaHoraH(x.faltaMin) + '</div></div>').join('')
+    + '<div style="display:flex;justify-content:space-between;padding:.4rem .8rem;font-weight:700"><span>Total em falta</span><span style="color:var(--danger)">' + minParaHoraH(o.totalMin) + '</span></div>'
+    + '<div style="font-size:.7rem;color:var(--text-muted);padding:0 .8rem">Se algum destes dias estiver errado (ex.: esqueceste-te de registar), fala com o teu coordenador para o corrigir.</div>';
+}
+
 function assMostrarMeusRegistos() {
+  assMostrarMinhasFaltas();
   const container = document.getElementById('ass-meus-registos');
   if (!container) return;
   const meus = ASS_COLEGAS_CACHE.filter(x => x.username === SESSION.username).sort((a,b) => b.data.localeCompare(a.data)).slice(0,10);
@@ -1945,7 +1980,7 @@ function fsalRender() {
   // baixas médicas incluídas) — calculada no servidor, só mostrada.
   const sug = l => {
     const g = l.sugestao; if (!g) return '—';
-    const det = `${g.anoFaltas}: ${g.faltasAprovacoes} dia(s) com falta nas Aprovações + ${g.diasBaixa} dia(s) úteis de baixa médica = ${g.faltas} falta(s)${g.injustificadas ? ` · ${g.injustificadas} injustificada(s) → sem majoração` : ''}${g.parcial ? ` · ATENÇÃO: ${g.anoFaltas} não está todo no portal (faltas só desde set/2026)` : ''}`;
+    const det = `${g.anoFaltas}: ${minParaHoraH(g.horasEmFaltaMin || 0)} em falta (= ${g.diasHorasEmFalta || 0} dia(s) de 8h) + ${g.diasBaixa} dia(s) úteis de baixa médica = ${g.faltas} falta(s)${g.injustificadas ? ` · ${g.injustificadas} injustificada(s) → sem majoração` : ''}${g.parcial ? ` · ATENÇÃO: ${g.anoFaltas} não está todo no portal (faltas só desde set/2026)` : ''}`;
     const igual = g.direito === l.direito;
     return `<span title="${esc(det)}" style="font-weight:700;color:${igual ? 'var(--text-muted)' : '#b45309'}">${g.direito}${g.parcial ? '*' : ''}</span>${master && !igual ? ` <button class="btn-sm teal" title="Usar ${g.direito} como direito de ${FSAL.ano}" onclick="fsalUsarSugestao('${esc(l.username)}')">usar</button>` : ''}`;
   };
@@ -3698,11 +3733,18 @@ async function carregarMapa() {
   if (!TURNOS_TODOS.length) await carregarTurnos();
   const r=await assApi({acao:'mapaMenusal',mesAno,localId}); if (!r.ok) return;
   MAPA_CACHE=r;
-  r.colaboradores.forEach(col => { col.emFalta = mapaHorasEmFalta(col.dias || []); });
+  // Horas em falta (2026-12-30): calculadas no servidor (lib/faltas.js do
+  // registo de ponto) — horário não cumprido, dias sem registo, entrada sem
+  // saída. Quem só tem faltas (nenhum registo no período) também aparece.
+  const rf = await assApi({ acao: 'listarFaltas', de: r.periodoInicio, ate: r.periodoFim, localId });
+  const pf = (rf && rf.ok && rf.porUser) || {};
+  const nomes = {}; (COLABORADORES_CACHE.length ? COLABORADORES_CACHE : (await carregarColaboradoresCache(), COLABORADORES_CACHE)).forEach(c => { nomes[c.username] = c.nome; });
+  Object.keys(pf).forEach(u => { if (!r.colaboradores.some(c => c.username === u)) r.colaboradores.push({ username: u, nome: nomes[u] || u, dias: [], totais: { normal: 0, noturno: 0, sabado: 0, domingo: 0, feriado: 0, extraPrimeira: 0, extraSubsequente: 0, total: 0 }, ausencias: {} }); });
+  r.colaboradores.forEach(col => { col.emFalta = mapaFaltasDetalhe(pf[col.username], rf && rf.ok); });
   const container=document.getElementById('mapa-conteudo');
   if (!r.colaboradores.length) { container.innerHTML='<div style="text-align:center;padding:2rem;color:var(--text-muted)">Sem registos neste período.</div>'; return; }
   container.innerHTML=`<div style="margin-bottom:1rem;font-size:.82rem;color:var(--text-muted)">Período: ${assFormatarData(r.periodoInicio)} a ${assFormatarData(r.periodoFim)}</div>
-  <table class="tbl"><thead><tr><th>Colaborador</th><th>Normal</th><th>Nocturno</th><th>Sábado</th><th>Domingo</th><th>Feriado</th><th>1ª H. Extra</th><th>H. Extra Seg.</th><th>Total</th><th title="Horas previstas no turno e não cumpridas (saída antes da hora, entrada depois da hora, pausa a mais). Põe o rato por cima do valor para ver os dias.">⛔ Em falta</th><th>Distribuição</th><th>🏖 Férias</th><th>🏥 Baixa</th><th>📄 Licença</th><th>❓ Outro</th></tr></thead><tbody>
+  <table class="tbl"><thead><tr><th>Colaborador</th><th>Normal</th><th>Nocturno</th><th>Sábado</th><th>Domingo</th><th>Feriado</th><th>1ª H. Extra</th><th>H. Extra Seg.</th><th>Total</th><th title="Horário estipulado não cumprido: chegar tarde, sair cedo, pausa a mais, dia sem registo ou entrada sem saída (férias, baixas e feriados não contam). Põe o rato por cima do valor para ver os dias.">⛔ Em falta</th><th>Distribuição</th><th>🏖 Férias</th><th>🏥 Baixa</th><th>📄 Licença</th><th>❓ Outro</th></tr></thead><tbody>
   ${r.colaboradores.map(col=>{const t=col.totais,total=t.total||1,a=col.ausencias||{};return `<tr><td style="font-weight:700">${esc(col.nome)}</td><td>${minParaHoraH(t.normal)}</td><td style="color:#1e40af">${minParaHoraH(t.noturno)}</td><td style="color:#d97706">${minParaHoraH(t.sabado)}</td><td style="color:var(--danger)">${minParaHoraH(t.domingo)}</td><td style="color:#7c3aed">${minParaHoraH(t.feriado)}</td><td style="color:#dc2626">${minParaHoraH(t.extraPrimeira)}</td><td style="color:#f97316">${minParaHoraH(t.extraSubsequente)}</td><td style="font-weight:800">${minParaHoraH(t.total)}</td><td title="${esc(col.emFalta.detalhe)}" style="color:${col.emFalta.min ? 'var(--danger)' : 'var(--text-muted)'};font-weight:${col.emFalta.min ? 700 : 400};cursor:${col.emFalta.min ? 'help' : 'default'}">${col.emFalta.min ? minParaHoraH(col.emFalta.min) : '—'}</td><td style="min-width:120px"><div class="hora-bar">${barra('normal',t.normal,total)}${barra('noturno',t.noturno,total)}${barra('sabado',t.sabado,total)}${barra('domingo',t.domingo,total)}${barra('feriado',t.feriado,total)}${barra('extraPrimeira',t.extraPrimeira,total)}${barra('extraSubsequente',t.extraSubsequente,total)}</div></td><td style="text-align:center">${a.ferias||0}</td><td style="text-align:center">${a.baixa_medica||0}</td><td style="text-align:center">${a.licenca||0}</td><td style="text-align:center">${a.outro||0}</td></tr>`;}).join('')}</tbody></table>`;
 }
 
@@ -3716,6 +3758,12 @@ async function carregarMapa() {
 // O total trabalhado já vem com as decisões das Aprovações: uma saída
 // antecipada aprovada com a hora prevista não conta como falta.
 // Não inclui dias em que a pessoa tinha turno e não registou ponto nenhum.
+const FALTA_MOTIVO = { sem_registo: 'sem registo de ponto', sem_saida: 'entrada sem saída', parcial: 'horário não cumprido' };
+function mapaFaltasDetalhe(o, okServidor) {
+  if (!okServidor) return { min: 0, detalhe: 'Não foi possível calcular as horas em falta (servidor do registo de ponto).' };
+  if (!o || !o.totalMin) return { min: 0, detalhe: 'Sem horas em falta' };
+  return { min: o.totalMin, detalhe: o.dias.map(d => `${assFormatarData(d.data)}: ${minParaHoraH(d.faltaMin)} — ${FALTA_MOTIVO[d.motivo] || d.motivo}${d.motivo === 'parcial' ? ` (previsto ${minParaHoraH(d.previstoMin)}, trabalhado ${minParaHoraH(d.trabalhadoMin)})` : ''}`).join('\n') };
+}
 function mapaHorasEmFalta(dias) {
   let min = 0; const linhas = [];
   dias.forEach(r => {
